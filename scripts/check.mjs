@@ -1,0 +1,9 @@
+import {readFile,readdir,stat} from 'node:fs/promises';import {spawnSync} from 'node:child_process';import {createHash} from 'node:crypto';import assert from 'node:assert/strict';
+async function files(root){return (await Promise.all((await readdir(root)).map(async name=>{const p=root+'/'+name;return (await stat(p)).isDirectory()?files(p):[p];}))).flat();}
+for(const root of ['lib','src','server','scripts','tests'])for(const file of await files(root))if(file.endsWith('.mjs')){const result=spawnSync(process.execPath,['--check',file],{encoding:'utf8'});assert.equal(result.status,0,result.stderr);}
+const html=await readFile('studio.html','utf8'),ids=[...html.matchAll(/\bid="([^"]+)"/g)].map(m=>m[1]);assert.equal(ids.length,new Set(ids).size,'Duplicate HTML id');
+const dynamicIds=new Set(['chartDataError']);for(const file of ['src/editor.mjs','src/studio.mjs']){const source=await readFile(file,'utf8');for(const m of source.matchAll(/\$\('#([A-Za-z][\w-]*)'\)/g))assert.ok(ids.includes(m[1])||dynamicIds.has(m[1]),'Missing element #'+m[1]);}
+const cfg=JSON.parse(await readFile('vercel.json','utf8'));assert.equal(cfg.rewrites[0].destination,'/studio.html');const studio=cfg.rewrites.findIndex(r=>r.source==='/api/studio/:path*'),generic=cfg.rewrites.findIndex(r=>r.source==='/api/:path*');assert.ok(studio>=0&&studio<generic,'Studio route must precede legacy wildcard');
+const hashes=JSON.parse(await readFile('assets/fonts/SHA256SUMS.json'));for(const [file,expected] of Object.entries(hashes))assert.equal(createHash('sha256').update(await readFile('assets/fonts/'+file)).digest('hex'),expected);
+const bundle=await readFile('dist/studio/studio.js','utf8');assert.ok(!bundle.includes('SUPABASE_DB_URL'));assert.ok(!bundle.includes('x-goog-api-key'));assert.ok(!bundle.includes('SYNTHETIC_TEST_ONLY'));assert.ok(!bundle.includes('owner-token'));
+console.log('Syntax, DOM wiring, hosted routes, font hashes and client/server separation: PASS');

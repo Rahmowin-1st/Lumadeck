@@ -1,0 +1,119 @@
+# LumaDeck Studio
+
+A presentation workspace with 16 original design systems, 14 editable slide
+layouts, Gemini generation, private cloud saving and real PPTX/PDF exports.
+
+Production: **https://lumadeck-mobile.vercel.app**. Classic workspace and its
+existing history remain at `/v4.html`. Read [STATUS.md](STATUS.md) for current
+deployment and acceptance evidence; a source/build check is not live AI proof.
+
+## Use it
+
+1. Open a template to start immediately, without an account or provider key.
+2. Edit slide content, charts, tables, notes, design, brand colour and proportions.
+3. Export editable PowerPoint, vector PDF, SVG, an editable JSON backup or notes.
+4. Sign in to the existing Lumadeck account system to save across devices.
+5. Once Gemini is connected, enter a brief, sources and settings, then generate.
+   Generation is server-side. An open chat or local computer is not the worker.
+
+Templates cover Minimal, Editorial, Dark, Business, Creative and Education.
+Generation controls include 3–40 slides, 9 languages, audience, 7 purposes,
+5 tones, 3 text densities, speaking time, notes, supplied citations, 16:9/4:3,
+brand name, accent colour and footer. Maximum quality selects Gemini 4 Carbon;
+balanced selects Gemini 4 Argon, and faster selects Gemini 4 Hydrogen. Model IDs
+and the Interactions contract were checked against Google's November 2026 docs.
+
+Charts support columns, lines (including negative values) and proportions.
+Table editing accepts tab-separated spreadsheet cells. Content stays structured
+and editable; SVG/PPTX/PDF share scene geometry. PowerPoint uses portable
+Arial/Georgia fonts. PDF embeds the included OFL-licensed Noto fonts; font
+substitution in PowerPoint can produce small visual differences. Layout warnings
+identify content that should be shortened. Imported/project data is validated;
+unsupported fields and excessive content are bounded.
+
+## Development and verification
+
+Use Node 24. Dependencies and lockfile are pinned.
+
+```sh
+npm ci
+npm test
+npm run build
+npm run check
+npm run test:integration
+npm run dev
+```
+
+Local preview binds only `127.0.0.1:4888`. Normal preview has no account service
+and no provider key. `npm run dev -- --fixture` is an explicitly synthetic,
+ephemeral test environment; it never calls Google and is not deployed.
+`LUMADECK_WORK_DIR` can place generated verification files outside the repository.
+
+Tests exercise real export file structures/fonts/dimensions, all design/layout
+combinations, validation and escaping, current Gemini REST response parsing,
+sanitized failures, authentication, cross-user isolation, CSRF origin checks,
+idempotency, background work, optimistic write conflicts and real local HTTP.
+Local HTTP uses an isolated in-memory store. Hosted storage is checked separately
+with synthetic accounts; never reuse an owner's credentials for tests.
+
+## Hosting
+
+The existing Vercel project `lumadeck-mobile` builds the static app into `dist`.
+`/api/studio/*` rewrites to the new `lumadeck-studio-api` Supabase Edge Function.
+Other `/api/*` routes retain the existing auth/history backend. There is no
+browser API key, local agent queue, external app-builder prompt or local daemon.
+
+The additive schema is [supabase/studio-schema.sql](supabase/studio-schema.sql).
+It uses private storage, RLS, no anonymous/authenticated grants, existing account
+sessions and explicit owner predicates. The bundled Edge entry is built from
+`supabase/studio-entry.ts`. Deploy only `lumadeck-studio-api`; the checked-in
+legacy function is a recovery/source snapshot and must not be overwritten by
+the Studio deployment. Never change unrelated shared-project resources.
+
+Jobs are recorded before dispatch. Atomic claims and a per-account request UUID
+prevent duplicate generation on repeated submissions. Provider requests use
+structured JSON with bounded thinking/output. Incomplete responses fail visibly;
+template text is never presented as Gemini output. Supplied-source references are
+filtered against the user's brief/source material; that is not independent fact
+checking. No automatic paid retries occur after an uncertain result.
+
+Current launch bounds: 2 active jobs and 12 attempts per account per rolling day;
+4 active and 24 attempts across the Studio per rolling day; 200 saved items per
+account. Failed provider attempts count toward the generation limits. The worker
+has a 110-second provider timeout; a worker interruption becomes a visible failed
+job after five minutes when the library is refreshed. Very long, high-reasoning
+requests may need fewer slides. Edge background execution has platform limits;
+it is not an unbounded durable compute service.
+
+## Connect the owner Gemini key later
+
+Set **GEMINI_API_KEY** in the existing Supabase project's Edge Function secrets,
+not in Vercel public variables, frontend inputs, Git, `.env.example` or reports.
+Optional `LUMADECK_GEMINI_MODEL` may override the three supported model IDs;
+leave it unset to respect each deck's quality selection. Existing Supabase
+database environment variables are managed by the platform; do not copy them.
+
+No real model invocation or paid model credits are used before the owner supplies
+and authorizes the key. After connection, perform a real 3–6 slide acceptance:
+submit once, leave/reopen the library, inspect the output, edit and save, export
+and open PPTX/PDF, then compare 16:9 and 4:3. Model access, cost, quality and
+latency remain unverified until that acceptance completes. Carbon is a paid model.
+
+## Availability and recovery
+
+Vercel and Supabase serve the app independently of this workstation. The hourly
+GitHub Actions uptime workflow checks public assets, storage health and expected
+unauthenticated responses without calling Gemini. Run it manually after a
+release. GitHub schedules may be delayed and do not provide a guaranteed SLA.
+Supabase free-plan inactivity pauses, account quotas and platform incidents can
+still affect availability. No subscription or paid plan was changed.
+
+The previous production deployment remains available for rollback. To roll back
+the UI, promote the recorded previous Vercel deployment; keep the additive
+Studio table/function, which do not change the legacy API. Use the existing
+provider dashboards for incidents; do not restart unrelated Claude/Veltrix work.
+
+Never log private decks, source material, cookie tokens, password fields or keys.
+Account drafts are scoped per account in browser storage. Sign-out clears that
+account's cached drafts and visible content. Session expiry hides account content
+while preserving scoped drafts for the same account to recover after sign-in.
