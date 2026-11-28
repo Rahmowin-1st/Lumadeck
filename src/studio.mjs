@@ -6,7 +6,7 @@ import {slideScene,sceneSvg} from '../lib/scene.mjs';
 import {createEditor} from './editor.mjs';
 const state={user:null,authReady:false,configured:false,serviceReady:false,template:'studio',accent:'',view:'create',filter:'all',category:'All',jobs:[],drafts:[],pendingJob:null,authMode:'signin',saving:false};
 const normalizeUser=user=>user&&(user.userId||user.id)?{id:user.userId||user.id,email:user.email}:null;
-let pollTimer,refreshing=false;
+let pollTimer,refreshing=false,authEpoch=0;
 const storageKey=()=>`lumadeck.studio.drafts.v2.${state.user?.id||'device'}`;
 const preview=deck=>sceneSvg(slideScene(deck,0));
 const templatePreview=id=>preview(createTemplateDeck(id));
@@ -47,9 +47,9 @@ for(const id of ['brief','sourceText','slideCount'])$('#'+id).addEventListener('
 $('#sourceFile').addEventListener('change',async event=>{const file=event.target.files[0];try{if(!file)return;if(!/\.(txt|md)$/i.test(file.name)||file.size>240000)throw new Error('Choose a .txt or .md file with up to 60,000 characters.');const text=await file.text();if(text.length>60000)throw new Error('Source material is limited to 60,000 characters.');$('#sourceText').value=text;updateCounts();toast('Source material imported.');}catch(error){toast(error.message,true);}finally{event.target.value='';}});
 function specFromForm(){const values=Object.fromEntries(['audience','purpose','language','tone','slideCount','density','duration','quality','aspect'].map(id=>[id,$('#'+id).value]));return validateSpec({...values,prompt:$('#brief').value,sourceText:$('#sourceText').value,template:state.template,brand:{name:$('#brandName').value,accent:state.accent,footer:$('#brandFooter').value},notes:$('#notes').checked,citations:$('#citations').checked});}
 $('#generateButton').addEventListener('click',async()=>{
-  if(!state.user){openAuth();return;}const button=$('#generateButton');button.disabled=true;
-  try{const spec=specFromForm(),data=await request('/api/studio/jobs',{method:'POST',body:{spec,idempotencyKey:crypto.randomUUID()}});state.pendingJob=data.job.id;state.jobs=[data.job,...state.jobs.filter(j=>j.id!==data.job.id)];showView('library');schedulePoll();toast('Gemini is working on your presentation. You can leave this page and return to your account.');}
-  catch(error){handleError(error);}finally{updateCounts();}
+  if(!state.user){openAuth();return;}const userId=state.user.id,button=$('#generateButton');button.disabled=true;
+  try{const spec=specFromForm(),data=await request('/api/studio/jobs',{method:'POST',body:{spec,idempotencyKey:crypto.randomUUID()}});if(state.user?.id!==userId)return;state.pendingJob=data.job.id;state.jobs=[data.job,...state.jobs.filter(j=>j.id!==data.job.id)];showView('library');schedulePoll();toast('Gemini is working on your presentation. You can leave this page and return to your account.');}
+  catch(error){if(state.user?.id===userId)handleError(error);}finally{updateCounts();}
 });
 function notice(message=''){$('#libraryNotice').textContent=message;$('#libraryNotice').classList.toggle('hidden',!message);}
 function renderLibrary(){
@@ -65,20 +65,20 @@ function schedulePoll(){clearTimeout(pollTimer);if(state.user&&state.jobs.some(j
 async function refreshCloud(explicit=false){
   if(!state.user||refreshing)return;refreshing=true;const userId=state.user.id;
   try{const data=await request('/api/studio/decks');if(state.user?.id!==userId)return;state.jobs=data.decks||[];if(state.view==='library'){notice('');renderLibrary();}updateBadge();const done=state.jobs.find(j=>j.id===state.pendingJob);if(done?.status==='ready'){state.pendingJob=null;if(state.view==='library')await openCloud(done.id);else toast('Your Gemini presentation is ready in My presentations.');}if(done?.status==='failed'){state.pendingJob=null;toast(done.error||'Generation did not finish. Your library has the details.',true);}if(explicit)toast('Your account library is up to date.');}
-  catch(error){if(error.status===401)await sessionExpired();else if(state.view==='library')notice(error.message);}
+  catch(error){if(state.user?.id!==userId)return;if(error.status===401)await sessionExpired();else if(state.view==='library')notice(error.message);}
   finally{refreshing=false;schedulePoll();}
 }
 async function openCloud(id){
   const userId=state.user?.id;if(!userId){openAuth();return;}
   try{const {job}=await request('/api/studio/decks/'+id);if(state.user?.id!==userId)return;if(job.status==='failed'){toast(job.error||'Generation did not finish. Try a revised brief manually.',true);return;}if(job.status!=='ready'||!job.deck){toast('Gemini is still creating this presentation.');schedulePoll();return;}
     const local=state.drafts.find(d=>d.cloud?.id===id&&!d.dirty);openDeck(job.deck,{localId:local?.localId,cloud:{id:job.id,version:job.version},createdAt:job.createdAt});
-  }catch(error){handleError(error);}
+  }catch(error){if(state.user?.id===userId)handleError(error);}
 }
 async function saveCloud(){
   if(state.saving||!editor.current)return;if(!state.user){openAuth();return;}state.saving=true;$('#saveCloud').disabled=true;
   const userId=state.user.id,localId=editor.current.localId;
   try{const current=editor.current,deck=editor.checkedDeck(),savedDeck=JSON.stringify(deck),data=current.cloud?await request('/api/studio/decks/'+current.cloud.id,{method:'PATCH',body:{deck,version:current.cloud.version}}):await request('/api/studio/decks',{method:'POST',body:{deck}});if(state.user?.id!==userId)return;if(editor.current?.localId===localId)editor.markSaved({id:data.job.id,version:data.job.version},savedDeck);toast('Saved to your account.');void refreshCloud();}
-  catch(error){if(error.status===409){editor.showConflict();toast('The account version changed. Your device draft is preserved.',true);}else handleError(error);}
+  catch(error){if(state.user?.id!==userId)return;if(error.status===409&&editor.current?.localId===localId){editor.showConflict();toast('The account version changed. Your device draft is preserved.',true);}else handleError(error);}
   finally{state.saving=false;$('#saveCloud').disabled=false;}
 }
 $('#reloadSavedDeck').addEventListener('click',()=>editor.reloadCloud());$('#saveAsCopy').addEventListener('click',()=>{editor.cloneAsDevice();void saveCloud();});
@@ -99,11 +99,11 @@ $('#accountButton').addEventListener('click',openAuth);$('#mobileAccount').addEv
 for(const [id,mode] of [['signInTab','signin'],['signUpTab','signup']])$('#'+id).addEventListener('click',()=>{state.authMode=mode;$('#authError').textContent='';renderAccount();});
 $('#authDialog').addEventListener('close',()=>{$('#authPassword').value='';$('#authError').textContent='';});
 $('#authForm').addEventListener('submit',async event=>{
-  event.preventDefault();if(state.user)return;const button=$('#authSubmit');button.disabled=true;$('#authError').textContent='';
-  try{const data=await request('/api/auth-'+state.authMode,{method:'POST',body:{email:$('#authEmail').value.trim(),password:$('#authPassword').value}});state.user=normalizeUser(data.user);readDrafts();renderAccount();$('#authDialog').close();toast('Welcome to your private workspace.');void refreshCloud();}
+  event.preventDefault();if(state.user)return;const loginEpoch=++authEpoch,button=$('#authSubmit');button.disabled=true;$('#authError').textContent='';
+  try{const data=await request('/api/auth-'+state.authMode,{method:'POST',body:{email:$('#authEmail').value.trim(),password:$('#authPassword').value}});if(loginEpoch!==authEpoch)return;state.user=normalizeUser(data.user);readDrafts();renderAccount();$('#authDialog').close();toast('Welcome to your private workspace.');void refreshCloud();}
   catch(error){$('#authError').textContent=error.message;}finally{button.disabled=false;}
 });
-async function clearSession(removeDrafts=false){const prior=state.user?.id;clearTimeout(pollTimer);if(prior&&removeDrafts){try{localStorage.removeItem(storageKey());}catch{}}state.user=null;state.jobs=[];state.pendingJob=null;editor.clear();for(const id of ['brief','sourceText'])$('#'+id).value='';readDrafts();renderAccount();updateCounts();showView('library');}
+async function clearSession(removeDrafts=false){authEpoch++;const prior=state.user?.id;clearTimeout(pollTimer);if(prior&&removeDrafts){try{localStorage.removeItem(storageKey());}catch{}}state.user=null;state.jobs=[];state.pendingJob=null;editor.clear();for(const id of ['brief','sourceText'])$('#'+id).value='';readDrafts();renderAccount();updateCounts();showView('library');}
 async function sessionExpired(){if(state.user){await clearSession();toast('Your session ended. Sign in again to open your account.',true);}}
 $('#signOut').addEventListener('click',async()=>{const button=$('#signOut');button.disabled=true;try{await request('/api/auth-signout',{method:'POST',body:{}});await clearSession(true);$('#authDialog').close();toast('Signed out. Account drafts were cleared from this device.');}catch(error){$('#authError').textContent=error.message;}finally{button.disabled=false;}});
 function handleError(error){if(error.status===401)void sessionExpired();toast(error.message||'Something went wrong. Your draft is preserved.',true);}
@@ -117,5 +117,6 @@ function applyAppearance(){document.documentElement.dataset.appearance=appearanc
 $$('[data-appearance]').forEach(b=>b.addEventListener('click',()=>{appearance=b.dataset.appearance;try{localStorage.setItem('lumadeck.studio.appearance',appearance);}catch{}applyAppearance();}));media.addEventListener('change',applyAppearance);
 applyAppearance();hydrateIcons();selectedTemplate();renderTemplates();updateCounts();readDrafts();
 void serviceStatus();
-void request('/api/auth-session').then(data=>{state.user=normalizeUser(data.user);readDrafts();renderAccount();void refreshCloud();}).catch(error=>{if(error.status!==401)$('#accountText').innerHTML='Sign in<small>Account service unavailable</small>';}).finally(()=>{state.authReady=true;});
+const initialAuthEpoch=authEpoch;
+void request('/api/auth-session').then(data=>{if(initialAuthEpoch!==authEpoch)return;state.user=normalizeUser(data.user);readDrafts();renderAccount();void refreshCloud();}).catch(error=>{if(error.status!==401)$('#accountText').innerHTML='Sign in<small>Account service unavailable</small>';}).finally(()=>{state.authReady=true;});
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&state.user)void refreshCloud();});
