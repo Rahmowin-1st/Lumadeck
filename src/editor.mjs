@@ -6,11 +6,11 @@ const names={cover:'Opening / cover',section:'Section divider',statement:'Big id
 const clone=value=>structuredClone(value);
 const input=(label,path,value,{area=false,rows=3,max=800,help=''}={})=>`<label>${label}${area?`<textarea data-field="${path}" rows="${rows}" maxlength="${max}">${e(value)}</textarea>`:`<input data-field="${path}" value="${e(value)}" maxlength="${max}">`}</label>${help?`<p class="field-help">${help}</p>`:''}`;
 export function createEditor({onChange,onBack,onSave,onConflictReload}={}) {
-  let current=null,selected=0,undo=[],redo=[],lastCheckpoint=0,exporting=false,designOpen=false;
+  let current=null,selected=0,undo=[],redo=[],lastCheckpoint=0,exporting=false,designOpen=false,invalidChartValues=false;
   const slide=()=>current?.deck.slides[selected];
   const snapshot=()=>{const now=Date.now();if(now-lastCheckpoint>650){undo.push(JSON.stringify(current.deck));if(undo.length>35)undo.shift();redo=[];lastCheckpoint=now;}};
   function changed(){current.updatedAt=new Date().toISOString();current.dirty=true;$('#saveState').textContent='Saving on this device…';$('#saveState').classList.remove('warning');onChange?.(current);}
-  function mutate(fn,{full=false}={}){if(!current)return;snapshot();fn(current.deck,slide());changed();if(full)renderAll();else renderPreview();}
+  function mutate(fn,{full=false}={}){if(!current)return;snapshot();fn(current.deck,slide());if(full)renderAll();else renderPreview();changed();}
   function renderPreview(){
     if(!current)return;
     const scene=slideScene(current.deck,selected);$('#slidePreview').innerHTML=sceneSvg(scene);
@@ -22,6 +22,7 @@ export function createEditor({onChange,onBack,onSave,onConflictReload}={}) {
   }
   function renderFields(){
     const s=slide();if(!s)return;
+    invalidChartValues=false;
     $('#deckTitle').value=current.deck.title;$('#slideLayout').value=s.layout;$('#slideKicker').value=s.kicker;$('#slideTitle').value=s.title;$('#speakerNotes').value=s.notes;$('#slideSources').value=s.sourceRefs.join('\n');
     let html='';
     if(['cover','section','closing','statement'].includes(s.layout))html=input('Supporting thought','body',s.body,{area:true,rows:5});
@@ -72,7 +73,7 @@ export function createEditor({onChange,onBack,onSave,onConflictReload}={}) {
   $('#layoutFields').addEventListener('input',event=>{
     const field=event.target.dataset.field;if(!field)return;const value=event.target.value;
     if(field==='chart.values'){
-      const values=value.split(/[,\n]/).map(s=>s.trim()).filter(Boolean).map(Number);if(!values.length||values.some(v=>!Number.isFinite(v)||Math.abs(v)>=1e12)){const error=$('#chartDataError');if(error)error.textContent='Enter comma-separated numbers, up to eight values.';return;}
+      const values=value.split(/[,\n]/).map(s=>s.trim()).filter(Boolean).map(Number);invalidChartValues=!values.length||values.length>8||values.some(v=>!Number.isFinite(v)||Math.abs(v)>=1e12);if(invalidChartValues){const error=$('#chartDataError');if(error)error.textContent='Enter comma-separated numbers, up to eight values.';return;}
       mutate((_d,s)=>{s.chart.values=values.slice(0,8);});const error=$('#chartDataError');if(error)error.textContent=slide().chart.values.length!==slide().chart.labels.length?'Match the number of values to the labels.':'';return;
     }
     mutate((_d,s)=>{
@@ -101,6 +102,7 @@ export function createEditor({onChange,onBack,onSave,onConflictReload}={}) {
   $('#exportButton').addEventListener('click',()=>{const hidden=$('#exportMenu').classList.toggle('hidden');$('#exportButton').setAttribute('aria-expanded',String(!hidden));});
   document.addEventListener('click',event=>{if(!event.target.closest('.export-menu-wrap')){$('#exportMenu').classList.add('hidden');$('#exportButton').setAttribute('aria-expanded','false');}});
   function checkedDeck(){
+    if(invalidChartValues)throw new Error('Correct the chart values before exporting or saving.');
     const deck=validateDeck(current.deck);
     for(const s of current.deck.slides){if(s.layout==='chart'&&(!s.chart||s.chart.labels.length!==s.chart.values.length||s.chart.values.some(v=>!Number.isFinite(v))))throw new Error('Match chart labels and values before exporting or saving.');}
     return deck;
