@@ -12,7 +12,7 @@ export function allLayouts(){const deck=createTemplateDeck();deck.title='O‘zbe
   {layout:'chart',title:'Proportions',chart:{type:'proportion',labels:['A','B','C','D','E','F','G','H'],values:[8,7,6,5,4,3,2,1],caption:'Synthetic fixture data'}},
   {layout:'table',title:'Details at a glance',table:{headers:['Topic','Context','Next step'],rows:[['Plan','','Discover'],['Delivery','A considered approach','Review']]}},
 ];return validateDeck(deck);}
-export function generationFixture(spec){const deck=createTemplateDeck(spec.template);deck.title='Synthetic integration fixture';deck.slides=Array.from({length:spec.slideCount},(_,i)=>({...structuredClone(deck.slides[i%6]),id:'test-'+i,title:`Synthetic slide ${i+1}`}));return deck;}
+export function generationFixture(spec){if(spec.operation==='revise'){const copy=structuredClone(spec.baseDeck);for(const slide of copy.slides)if(spec.targetIds.includes(slide.id))slide.title=('Synthetic revision: '+slide.title).slice(0,140);return validateDeck(copy);}const deck=createTemplateDeck(spec.template);deck.title='Synthetic integration fixture';deck.slides=Array.from({length:spec.slideCount},(_,i)=>({...structuredClone(deck.slides[i%6]),id:'test-'+i,title:`Synthetic slide ${i+1}`}));return deck;}
 export function memoryStore(){
   const jobs=new Map(),sessions=new Map([['owner-token',{id:'11111111-1111-4111-8111-111111111111',email:'owner@example.test'}],['other-token',{id:'22222222-2222-4222-8222-222222222222',email:'other@example.test'}]]);
   return {jobs,sessions,async health(){},async authenticate(token){return sessions.get(token)||null;},async list(userId){return [...jobs.values()].filter(j=>j.userId===userId);},

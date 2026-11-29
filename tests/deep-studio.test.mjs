@@ -1,0 +1,47 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {createHash} from 'node:crypto';
+import {validateDeck,validateSpec,createTemplateDeck} from '../lib/deck.mjs';
+import {normaliseMotion,normaliseDesign,motionCss} from '../lib/studio-settings.mjs';
+import {slideScene} from '../lib/scene.mjs';import {exportHtml} from '../lib/player.mjs';
+import {assessDeck,repairInstruction} from '../lib/quality.mjs';import {tableAction,pasteTable} from '../lib/table-tools.mjs';
+import {generationRequest,generateDeck} from '../lib/gemini.mjs';import {createStudioHandler} from '../server/handler.mjs';import {memoryStore} from './fixtures.mjs';
+test('motion and slide overrides are bounded data, never executable styling',()=>{
+  assert.deepEqual(normaliseMotion({preset:'spin',duration:Infinity,delay:-300,advance:900}),{preset:'none',duration:600,delay:0,advance:120});
+  const ds=normaliseDesign({background:'red;position:fixed',accent:'#123456',template:'unknown',textScale:99,font:'url(evil)'},['studio']);assert.equal(ds.background,'');assert.equal(ds.accent,'#123456');assert.equal(ds.textScale,1.2);assert.equal(ds.font,'inherit');assert.equal(ds.template,'');assert.match(motionCss(),/prefers-reduced-motion/);
+});
+test('all advanced settings survive project round-trip and change shared scene geometry',()=>{
+  const deck=createTemplateDeck();deck.ai.instructions='Always explain the next step in Uzbek.';deck.settings.showFooter=false;deck.settings.showPageNumbers=false;deck.slides[0].design={template:'midnight',background:'#112233',accent:'#eeaa55',font:'serif',textScale:1.1};deck.slides[0].motion={preset:'rise',duration:750,delay:100,advance:12};
+  const saved=validateDeck(JSON.parse(JSON.stringify(deck))),scene=slideScene(saved,0);assert.equal(scene.background,'#112233');assert.equal(scene.template.accent,'#eeaa55');assert.ok(scene.elements.some(el=>el.type==='text'&&el.font==='serif'));assert.ok(!scene.elements.some(el=>el.type==='text'&&el.lines.join('')==='01'));assert.deepEqual(saved.slides[0].motion,deck.slides[0].motion);assert.equal(saved.ai.instructions,deck.ai.instructions);assert.deepEqual(validateDeck(saved),saved);
+});
+test('duplicate generated slide IDs cannot collide with an existing fallback ID',()=>{const deck=validateDeck({slides:[{id:'a',title:'A'},{id:'slide-3-2',title:'B'},{id:'a',title:'C'},{id:'a',title:'D'}]});assert.equal(new Set(deck.slides.map(s=>s.id)).size,4);});
+test('quality check finds real text overflow and custom contrast issues and builds repair instructions',()=>{
+  const deck=createTemplateDeck();deck.slides[1].title=deck.slides[0].title;deck.slides[0].body='Long detail. '.repeat(300);deck.slides[0].design.background='#17251c';const result=assessDeck(deck);assert.ok(result.issues.some(i=>i.code==='overflow'));assert.ok(result.issues.some(i=>i.code==='repetition'));assert.ok(result.errors>0);const instructions=repairInstruction(deck);assert.match(instructions,/Preserve.*numbers/);assert.match(instructions,/Slide 1:/);assert.ok(instructions.length<=4000);
+});
+test('table cell actions and spreadsheet paste preserve blank positions and are atomic on errors',()=>{
+  const table={headers:['A','B'],rows:[['one',''],['','two']]},before=JSON.stringify(table);const pasted=pasteTable(table,'X\t\nY\tZ',{row:-1,column:0});assert.deepEqual(pasted.headers,['X','']);assert.deepEqual(pasted.rows[0],['Y','Z']);assert.equal(JSON.stringify(table),before);
+  const added=tableAction(table,'addColumn');assert.deepEqual(added.rows[0],['one','','']);assert.equal(tableAction(added,'removeColumn',1).headers.length,2);assert.equal(tableAction(table,'removeRow',0).rows.length,1);
+  assert.throws(()=>pasteTable(table,'a\tb\tc\td\te\tf',{row:0,column:0}),/exceed/);assert.throws(()=>pasteTable(table,'x'.repeat(111),{row:0,column:0}),/110/);assert.equal(JSON.stringify(table),before);assert.throws(()=>tableAction({headers:['A'],rows:[['x']]},'removeRow'),/at least/);
+});
+test('animated HTML is self-contained, hashes its only script and excludes private speaker notes',async()=>{
+  const deck=createTemplateDeck();deck.title='</title><script>bad()</script>';deck.slides[0].title='<script>evil()</script>';deck.slides[0].notes='PRIVATE_SPEAKER_NOTE';deck.slides[0].motion={preset:'rise',duration:700,delay:100,advance:5};const html=new TextDecoder().decode(await exportHtml(deck)),scripts=[...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];assert.equal(scripts.length,1);assert.ok(!html.includes('PRIVATE_SPEAKER_NOTE'));assert.ok(!html.includes('<script>evil'));assert.match(html,/data-motion="rise"/);assert.match(html,/data-advance="5"/);assert.ok(html.includes("'sha256-"+createHash('sha256').update(scripts[0][1]).digest('base64')+"'"));assert.ok(!scripts[0][1].includes('fetch('));assert.match(html,/prefers-reduced-motion/);assert.equal((html.match(/data-slide="\d+"/g)||[]).length,6);
+});
+const revisedSpec=(deck,ids)=>({operation:'revise',baseDeck:deck,targetIds:ids,prompt:'Improve the wording and clarity of this slide.',instructions:'Use clear Uzbek language.',motionPolicy:'subtle',selfReview:true});
+test('one-slide revision uses a bounded schema, standing preferences and internal self-review',()=>{
+  const deck=createTemplateDeck(),spec=revisedSpec(deck,[deck.slides[2].id]),r=generationRequest(spec);assert.equal(r.spec.slideCount,1);assert.equal(r.body.response_format.schema.properties.slides.maxItems,1);assert.match(r.body.system_instruction,/internal plan/);const content=JSON.parse(r.body.input);assert.equal(content.targetSlides.length,1);assert.equal(content.persistentPreferences,spec.instructions);assert.equal(r.body.store,false);assert.throws(()=>validateSpec({...spec,targetIds:['missing']}),/valid slides/);assert.throws(()=>validateSpec({...spec,instructions:'x'.repeat(4001)}),/4,000/);
+});
+test('AI revisions merge only selected slides and preserve IDs, design, protected data and sources',async()=>{
+  const deck=validateDeck({title:'Original',slides:[{id:'left',title:'Unselected',notes:'Keep'},{id:'chart',layout:'chart',title:'Verified figures',chart:{type:'bar',labels:['A','B'],values:[12,34],caption:'Provided evidence'},sourceRefs:['https://example.test/data'],design:{background:'#fffafa'}}]});
+  const output={title:'Unwanted title',slides:[{id:'wrong',layout:'chart',title:'Clearer figures',chart:{type:'bar',labels:['A','B'],values:[999,999],caption:'Invented'},sourceRefs:['https://example.test/data','https://invented.test'],motion:{preset:'zoom',duration:900,delay:0,advance:0}}]};let calls=0;
+  const result=await generateDeck(revisedSpec(deck,['chart']),{apiKey:'synthetic-test-only',fetcher:async()=>{calls++;return Response.json({status:'completed',output_text:JSON.stringify(output)});}});
+  assert.equal(calls,1);assert.equal(result.deck.title,'Original');assert.deepEqual(result.deck.slides[0],deck.slides[0]);assert.equal(result.deck.slides[1].id,'chart');assert.equal(result.deck.slides[1].title,'Clearer figures');assert.deepEqual(result.deck.slides[1].chart,deck.slides[1].chart);assert.deepEqual(result.deck.slides[1].design,deck.slides[1].design);assert.deepEqual(result.deck.slides[1].sourceRefs,['https://example.test/data']);assert.equal(result.deck.slides[1].motion.preset,'fade');assert.equal(deck.slides[1].title,'Verified figures');
+});
+test('preserve motion policy survives revision and explicit data unlock permits new data',async()=>{
+  const deck=validateDeck({slides:[{id:'one',layout:'metrics',title:'Original metric',stats:[{value:'4',label:'Provided'}],motion:{preset:'slide',duration:500,advance:0}}]});const output={slides:[{title:'Updated metric',layout:'metrics',stats:[{value:'8',label:'User correction'}],motion:{preset:'zoom'}}]};
+  const result=await generateDeck({...revisedSpec(deck,['one']),motionPolicy:'preserve',preserveData:false},{apiKey:'synthetic',fetcher:async()=>Response.json({status:'completed',output_text:JSON.stringify(output)})});assert.equal(result.deck.slides[0].stats[0].value,'8');assert.deepEqual(result.deck.slides[0].motion,deck.slides[0].motion);
+});
+test('revision jobs keep authentication, idempotency and missing-key guarantees',async()=>{
+  const store=memoryStore(),tasks=[];let calls=0;const handler=createStudioHandler({store,apiKey:'test-only',waitUntil:task=>tasks.push(task),generate:async spec=>{calls++;return {deck:spec.baseDeck,model:'synthetic'};}}),deck=createTemplateDeck(),body={spec:revisedSpec(deck,[deck.slides[0].id]),idempotencyKey:crypto.randomUUID()};
+  const request=(token='owner-token')=>new Request('https://lumadeck-mobile.vercel.app/api/studio/jobs',{method:'POST',headers:{origin:'https://lumadeck-mobile.vercel.app','content-type':'application/json',cookie:'__Host-lumadeck_session='+token},body:JSON.stringify(body)});
+  assert.equal((await handler(request('invalid'))).status,401);assert.equal((await handler(request())).status,202);assert.equal((await handler(request())).status,200);await Promise.all(tasks);assert.equal(calls,1);assert.equal(store.jobs.size,1);
+  const noKey=createStudioHandler({store:memoryStore()});assert.equal((await noKey(request())).status,503);
+});
+test('oversized provider responses are bounded and are never retried',async()=>{let calls=0;await assert.rejects(generateDeck({prompt:'Create a clear, useful presentation.',slideCount:3},{apiKey:'synthetic',fetcher:async()=>{calls++;return new Response('x'.repeat(4*1024*1024+1));}}),{code:'PROVIDER_RESPONSE'});assert.equal(calls,1);});

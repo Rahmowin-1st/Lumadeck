@@ -1,6 +1,6 @@
 import { StudioError, validateSpec, validateDeck } from '../lib/deck.mjs';
 import { generateDeck, MODELS } from '../lib/gemini.mjs';
-export const STUDIO_VERSION='2.0.0';
+export const STUDIO_VERSION='2.1.0';
 const UUID=/^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i;
 const headers={'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store, private','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'};
 const MAX_BODY=2*1024*1024;

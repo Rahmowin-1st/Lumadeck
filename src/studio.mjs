@@ -7,7 +7,7 @@ import {createEditor} from './editor.mjs';
 import {createTemplateKit} from '../lib/template-kit.mjs';
 const state={user:null,authReady:false,configured:false,serviceReady:false,template:'studio',accent:'',view:'create',filter:'all',category:'All',jobs:[],drafts:[],pendingJob:null,authMode:'signin',saving:false};
 const normalizeUser=user=>user&&(user.userId||user.id)?{id:user.userId||user.id,email:user.email}:null;
-let pollTimer,refreshing=false,authEpoch=0;
+let pollTimer,refreshing=false,authEpoch=0,navigationEpoch=0;
 const storageKey=()=>`lumadeck.studio.drafts.v2.${state.user?.id||'device'}`;
 const preview=deck=>sceneSvg(slideScene(deck,0));
 const templatePreview=id=>preview(createTemplateDeck(id));
@@ -18,10 +18,17 @@ function saveDraft(current){
   try{localStorage.setItem(storageKey(),JSON.stringify(next));state.drafts=next;$('#saveState').textContent=current.dirty?'Saved on this device · Save to sync your account':current.cloud?'Saved in your account · Version '+current.cloud.version:'Saved on this device';$('#saveState').classList.remove('warning');updateBadge();return true;}
   catch{$('#saveState').textContent='Device storage is full · Export a project backup';$('#saveState').classList.add('warning');return false;}
 }
-const editor=createEditor({onChange:saveDraft,onBack:()=>showView('library'),onSave:()=>void saveCloud(),onConflictReload:id=>void openCloud(id)});
+const editor=createEditor({onChange:saveDraft,onBack:()=>showView('library'),onSave:()=>void saveCloud(),onConflictReload:id=>void openCloud(id),onAi:submitRevision});
+async function submitRevision(spec){
+  if(!state.user){openAuth();return false;}
+  const userId=state.user.id,epoch=authEpoch;let data;
+  try{data=await request('/api/studio/jobs',{method:'POST',body:{spec:validateSpec(spec),idempotencyKey:crypto.randomUUID()}});}catch(error){if(state.user?.id===userId&&epoch===authEpoch&&error.status===401)await sessionExpired();throw error;}
+  if(state.user?.id!==userId||epoch!==authEpoch)return false;
+  state.pendingJob=data.job.id;state.jobs=[data.job,...state.jobs.filter(j=>j.id!==data.job.id)];showView('library');schedulePoll();toast('Gemini is creating a revised copy. Your original is preserved.');return true;
+}
 function updateBadge(){const cloudIds=new Set(state.drafts.map(d=>d.cloud?.id).filter(Boolean));$('#libraryBadge').textContent=state.drafts.length+state.jobs.filter(j=>!cloudIds.has(j.id)).length;}
 function showView(view){
-  state.view=view;for(const name of ['create','templates','library','editor'])$('#'+name+'View').classList.toggle('hidden',name!==view);
+  navigationEpoch++;state.view=view;for(const name of ['create','templates','library','editor'])$('#'+name+'View').classList.toggle('hidden',name!==view);
   $$('.main-nav [data-view]').forEach(b=>b.classList.toggle('active',b.dataset.view===view));
   $('#pageTitle').textContent={create:'Create a presentation',templates:'Design templates',library:'My presentations',editor:'Presentation editor'}[view];
   if(view==='library'){renderLibrary();void refreshCloud();}if(view==='templates')renderTemplates();
@@ -29,7 +36,7 @@ function showView(view){
 }
 document.addEventListener('click',event=>{const b=event.target.closest('[data-view]');if(b)showView(b.dataset.view);});
 function openDeck(deck,meta={}){const current=editor.open(deck,meta);saveDraft(current);showView('editor');}
-function startTemplate(id=state.template,fullKit=false){const deck=fullKit?createTemplateKit(id):createTemplateDeck(id);deck.brand={name:$('#brandName').value,accent:state.accent,footer:$('#brandFooter').value};deck.aspect=$('#aspect').value;openDeck(deck);}
+function startTemplate(id=state.template,fullKit=false){const deck=fullKit?createTemplateKit(id):createTemplateDeck(id);deck.brand={name:$('#brandName').value,accent:state.accent,footer:$('#brandFooter').value};deck.aspect=$('#aspect').value;deck.ai={instructions:$('#customInstructions').value,selfReview:$('#selfReview').checked,quality:$('#quality').value};openDeck(deck);}
 function selectedTemplate(){const t=getTemplate(state.template,{accent:state.accent}),sample=createTemplateDeck(state.template);sample.brand.accent=state.accent;$('#selectedTemplatePreview').innerHTML=preview(sample);$('#selectedTemplateName').textContent=t.name;$('#selectedTemplateCategory').textContent=t.category+' / Ready to make your own';$('#selectedTemplateColors').innerHTML=[t.bg,t.ink,t.accent,t.panel].map(c=>`<i style="background:${c}"></i>`).join('');$('#brandColor').value=t.accent;}
 function useTemplate(id){state.template=id;state.accent='';selectedTemplate();showView('create');toast(getTemplate(id).name+' design selected.');}
 function renderTemplates(){
@@ -46,7 +53,7 @@ $$('[data-example]').forEach(b=>b.addEventListener('click',()=>{$('#brief').valu
 function updateCounts(){$('#briefCount').textContent=$('#brief').value.length.toLocaleString()+' / 12,000';$('#sourceCount').textContent=$('#sourceText').value.length.toLocaleString()+' / 60,000';$('#slideCountValue').textContent=$('#slideCount').value+' slides';$('#generateButton').disabled=!state.configured||!state.serviceReady||$('#brief').value.trim().length<10;}
 for(const id of ['brief','sourceText','slideCount'])$('#'+id).addEventListener('input',updateCounts);
 $('#sourceFile').addEventListener('change',async event=>{const file=event.target.files[0];try{if(!file)return;if(!/\.(txt|md)$/i.test(file.name)||file.size>240000)throw new Error('Choose a .txt or .md file with up to 60,000 characters.');const text=await file.text();if(text.length>60000)throw new Error('Source material is limited to 60,000 characters.');$('#sourceText').value=text;updateCounts();toast('Source material imported.');}catch(error){toast(error.message,true);}finally{event.target.value='';}});
-function specFromForm(){const values=Object.fromEntries(['audience','purpose','language','tone','slideCount','density','duration','quality','aspect'].map(id=>[id,$('#'+id).value]));return validateSpec({...values,prompt:$('#brief').value,sourceText:$('#sourceText').value,template:state.template,brand:{name:$('#brandName').value,accent:state.accent,footer:$('#brandFooter').value},notes:$('#notes').checked,citations:$('#citations').checked});}
+function specFromForm(){const values=Object.fromEntries(['audience','purpose','language','tone','slideCount','density','duration','quality','aspect','motionPolicy'].map(id=>[id,$('#'+id).value]));return validateSpec({...values,prompt:$('#brief').value,sourceText:$('#sourceText').value,instructions:$('#customInstructions').value,selfReview:$('#selfReview').checked,template:state.template,brand:{name:$('#brandName').value,accent:state.accent,footer:$('#brandFooter').value},notes:$('#notes').checked,citations:$('#citations').checked});}
 $('#generateButton').addEventListener('click',async()=>{
   if(!state.user){openAuth();return;}const userId=state.user.id,button=$('#generateButton');button.disabled=true;
   try{const spec=specFromForm(),data=await request('/api/studio/jobs',{method:'POST',body:{spec,idempotencyKey:crypto.randomUUID()}});if(state.user?.id!==userId)return;state.pendingJob=data.job.id;state.jobs=[data.job,...state.jobs.filter(j=>j.id!==data.job.id)];showView('library');schedulePoll();toast('Gemini is working on your presentation. You can leave this page and return to your account.');}
@@ -70,10 +77,10 @@ async function refreshCloud(explicit=false){
   finally{refreshing=false;schedulePoll();}
 }
 async function openCloud(id){
-  const userId=state.user?.id;if(!userId){openAuth();return;}
-  try{const {job}=await request('/api/studio/decks/'+id);if(state.user?.id!==userId)return;if(job.status==='failed'){toast(job.error||'Generation did not finish. Try a revised brief manually.',true);return;}if(job.status!=='ready'||!job.deck){toast('Gemini is still creating this presentation.');schedulePoll();return;}
+  const userId=state.user?.id;if(!userId){openAuth();return;}const epoch=++navigationEpoch;
+  try{const {job}=await request('/api/studio/decks/'+id);if(state.user?.id!==userId||epoch!==navigationEpoch)return;if(job.status==='failed'){toast(job.error||'Generation did not finish. Try a revised brief manually.',true);return;}if(job.status!=='ready'||!job.deck){toast('Gemini is still creating this presentation.');schedulePoll();return;}
     const local=state.drafts.find(d=>d.cloud?.id===id&&!d.dirty);openDeck(job.deck,{localId:local?.localId,cloud:{id:job.id,version:job.version},createdAt:job.createdAt});
-  }catch(error){if(state.user?.id===userId)handleError(error);}
+  }catch(error){if(state.user?.id===userId&&epoch===navigationEpoch)handleError(error);}
 }
 async function saveCloud(){
   if(state.saving||!editor.current)return;if(!state.user){openAuth();return;}state.saving=true;$('#saveCloud').disabled=true;
@@ -104,14 +111,14 @@ $('#authForm').addEventListener('submit',async event=>{
   try{const data=await request('/api/auth-'+state.authMode,{method:'POST',body:{email:$('#authEmail').value.trim(),password:$('#authPassword').value}});if(loginEpoch!==authEpoch)return;state.user=normalizeUser(data.user);readDrafts();renderAccount();$('#authDialog').close();toast('Welcome to your private workspace.');void refreshCloud();}
   catch(error){$('#authError').textContent=error.message;}finally{button.disabled=false;}
 });
-async function clearSession(removeDrafts=false){authEpoch++;const prior=state.user?.id;clearTimeout(pollTimer);if(prior&&removeDrafts){try{localStorage.removeItem(storageKey());}catch{}}state.user=null;state.jobs=[];state.pendingJob=null;editor.clear();for(const id of ['brief','sourceText'])$('#'+id).value='';readDrafts();renderAccount();updateCounts();showView('library');}
+async function clearSession(removeDrafts=false){authEpoch++;const prior=state.user?.id;clearTimeout(pollTimer);if(prior&&removeDrafts){try{localStorage.removeItem(storageKey());}catch{}}state.user=null;state.jobs=[];state.pendingJob=null;editor.clear();for(const id of ['brief','sourceText','customInstructions'])$('#'+id).value='';readDrafts();renderAccount();updateCounts();showView('library');}
 async function sessionExpired(){if(state.user){await clearSession();toast('Your session ended. Sign in again to open your account.',true);}}
 $('#signOut').addEventListener('click',async()=>{const button=$('#signOut');button.disabled=true;try{await request('/api/auth-signout',{method:'POST',body:{}});await clearSession(true);$('#authDialog').close();toast('Signed out. Account drafts were cleared from this device.');}catch(error){$('#authError').textContent=error.message;}finally{button.disabled=false;}});
 function handleError(error){if(error.status===401)void sessionExpired();toast(error.message||'Something went wrong. Your draft is preserved.',true);}
 async function serviceStatus(){
   try{const status=await request('/api/studio/health');state.configured=status.generation==='configured';state.serviceReady=status.storage==='ready';$('#serviceBadge').innerHTML=`<i></i>${state.configured?'Gemini studio is online':'Template studio is online'}`;$('#serviceBadge').classList.add('online');$('#generationNotice').innerHTML=icon('shield')+`<p>${state.configured?'Gemini is connected. Generation continues in your account when you leave this page.':'AI generation is awaiting connection. All 16 templates, slide editing and exports are available.'}</p>`;}
   catch{$('#serviceBadge').innerHTML='<i></i>Device workspace';$('#generationNotice').innerHTML=icon('shield')+'<p>The account service is temporarily unavailable. You can still edit templates and export on this device.</p>';}
-  updateCounts();
+  editor.setAiAvailable(state.configured&&state.serviceReady);updateCounts();
 }
 const media=matchMedia('(prefers-color-scheme: dark)');let appearance='system';try{appearance=localStorage.getItem('lumadeck.studio.appearance')||'system';}catch{}
 function applyAppearance(){document.documentElement.dataset.appearance=appearance==='system'?(media.matches?'dark':'light'):appearance;$$('[data-appearance]').forEach(b=>b.classList.toggle('active',b.dataset.appearance===appearance));}

@@ -3,11 +3,13 @@ import { TEMPLATES, LAYOUTS, getTemplate } from '../lib/templates.mjs';
 import { validateDeck, createTemplateDeck } from '../lib/deck.mjs';
 import { slideScene, sceneSvg } from '../lib/scene.mjs';
 import {createEditHistory,initialiseLayout,updateChartInput,restoreChartDrafts,chartDraftProblem,restoreEditableDeck,findDeckText,replaceDeckText,createRehearsalClock,formatElapsed} from '../lib/editor-tools.mjs';
+import {createDeepEditor,tableFields} from './deep-editor.mjs';
+import {normaliseMotion,motionCss} from '../lib/studio-settings.mjs';
 const names={cover:'Opening / cover',section:'Section divider',statement:'Big idea',bullets:'Key points',split:'Two perspectives',comparison:'Comparison',metrics:'Numbers that matter',quote:'Quotation',timeline:'Timeline',process:'A clear process',chart:'Data & charts',table:'A simple table',agenda:'Agenda',closing:'Closing / next step'};
 const clone=value=>structuredClone(value);
 const input=(label,path,value,{area=false,rows=3,max=800,help=''}={})=>`<label>${label}${area?`<textarea data-field="${path}" rows="${rows}" maxlength="${max}">${e(value)}</textarea>`:`<input data-field="${path}" value="${e(value)}" maxlength="${max}">`}</label>${help?`<p class="field-help">${help}</p>`:''}`;
-export function createEditor({onChange,onBack,onSave,onConflictReload}={}) {
-  let current=null,selected=0,exporting=false,designOpen=false,rehearsalTimer=null,blackout=false;
+export function createEditor({onChange,onBack,onSave,onConflictReload,onAi}={}) {
+  let current=null,selected=0,exporting=false,designOpen=false,rehearsalTimer=null,blackout=false,autoplayTimer=null,autoplay=false;
   const history=createEditHistory(),clock=createRehearsalClock();
   const slide=()=>current?.deck.slides[selected];
   const editState=()=>({deck:clone(current.deck),chartDrafts:clone(current.chartDrafts),selected});
@@ -32,7 +34,7 @@ export function createEditor({onChange,onBack,onSave,onConflictReload}={}) {
     const total=current.deck.slides.length;$('#canvasPage').textContent=`${selected+1} / ${total}`;$('#canvasSlideLabel').textContent=`SLIDE ${String(selected+1).padStart(2,'0')} / ${String(total).padStart(2,'0')}`;
     $('#editorSlideCount').textContent=total;$('#previousSlide').disabled=selected===0;$('#nextSlide').disabled=selected===total-1;$('#moveSlideUp').disabled=selected===0;$('#moveSlideDown').disabled=selected===total-1;$('#removeSlide').disabled=total===1;$('#addSlide').disabled=total===40;$('#duplicateSlide').disabled=total===40;
     const thumbnails=$('#slideThumbnails');thumbnails.innerHTML=current.deck.slides.map((s,i)=>`<button class="slide-thumbnail ${i===selected?'active':''}" data-slide="${i}" aria-label="Slide ${i+1}: ${e(s.title)}" ${i===selected?'aria-current="true"':''}><div>${sceneSvg(slideScene(current.deck,i))}</div><span>${String(i+1).padStart(2,'0')} · ${e(s.title)}</span></button>`).join('');
-    if($('#presentDialog').open)renderPresentation();
+    if($('#presentDialog').open)renderPresentation();deep.refreshQuality();
   }
   function renderFields(){
     const s=slide();if(!s)return;
@@ -41,7 +43,7 @@ export function createEditor({onChange,onBack,onSave,onConflictReload}={}) {
     if(['cover','section','closing','statement'].includes(s.layout))html=input('Supporting thought','body',s.body,{area:true,rows:5});
     if(['bullets','agenda'].includes(s.layout))html=input('Your key points','bullets',s.bullets.join('\n'),{area:true,rows:9,max:1500,help:'One idea per line. Up to six clear points.'});
     if(['split','comparison'].includes(s.layout)){
-      html=s.columns.map((c,i)=>`<fieldset><legend>Column ${i+1}</legend>${input('Title',`columns.${i}.title`,c.title,{max:80})}${input('Supporting text',`columns.${i}.body`,c.body,{area:true,rows:4,max:360})}</fieldset>`).join('');
+      html=s.columns.map((c,i)=>`<fieldset><legend>Column ${i+1}</legend>${input('Title',`columns.${i}.title`,c.title,{max:80})}${input('Supporting text',`columns.${i}.body`,c.body,{area:true,rows:4,max:360})}${input('Column points',`columns.${i}.bullets`,c.bullets.join('\n'),{area:true,rows:3,max:650,help:'One point per line, up to four.'})}<button class="field-action remove" data-remove="columns" data-index="${i}" ${s.columns.length===1?'disabled':''}>Remove column</button></fieldset>`).join('');
       html+=`<button class="field-action" data-add="columns" ${s.columns.length>=3?'disabled':''}>＋ Add a column</button>`;
     }
     if(s.layout==='metrics'){
@@ -58,7 +60,7 @@ export function createEditor({onChange,onBack,onSave,onConflictReload}={}) {
       html=`<label>Chart style<select data-field="chart.type"><option value="bar" ${type==='bar'?'selected':''}>Columns</option><option value="line" ${type==='line'?'selected':''}>Line chart</option><option value="proportion" ${type==='proportion'?'selected':''}>Proportions</option></select></label>`+input('Category labels','chart.labels',draft?.labels??s.chart.labels.join('\n'),{area:true,rows:5,max:350,help:'One per line, up to eight categories. Each label can contain 35 characters.'})+input('Values','chart.values',draft?.values??s.chart.values.join(', '),{max:300,help:'Comma-separated numbers. Use the same count as the labels.'})+input('Data source or context','chart.caption',s.chart.caption,{max:200})+`<p class="data-error" id="chartDataError" role="status">${e(draft?'The preview uses your last valid chart until these inputs are corrected.':'')}</p>`;
     }
     if(s.layout==='table'){
-      html=input('Table content','table', [s.table.headers,...s.table.rows].map(row=>row.join('\t')).join('\n'),{area:true,rows:10,max:4500,help:'Paste from a spreadsheet. First row is the heading; use tabs between columns. Up to 5 columns and 6 data rows.'});
+      html=tableFields(s);
     }
     $('#layoutFields').innerHTML=html;
   }
@@ -67,7 +69,7 @@ export function createEditor({onChange,onBack,onSave,onConflictReload}={}) {
     $('#editBrandName').value=d.brand.name;$('#editBrandColor').value=d.brand.accent||t.accent;$('#editBrandFooter').value=d.brand.footer;$('#editAspect').value=d.aspect;
     $('#editorTemplateGrid').innerHTML=TEMPLATES.map(template=>{const sample=createTemplateDeck(template.id);return `<button class="editor-template-choice ${d.template===template.id?'active':''}" data-template="${template.id}" aria-label="Use ${e(template.name)} design"><div>${sceneSvg(slideScene(sample,0))}</div><span>${e(template.name)}</span></button>`;}).join('');
   }
-  function renderAll(){renderFields();renderDesign();renderPreview();$('#contentInspector').classList.toggle('hidden',designOpen);$('#designInspector').classList.toggle('hidden',!designOpen);}
+  function renderAll(){renderFields();renderDesign();deep.render();renderPreview();$('#contentInspector').classList.toggle('hidden',designOpen);$('#designInspector').classList.toggle('hidden',!designOpen);}
   function open(deck,meta={}){stopPresentation();current={deck:restoreEditableDeck(deck),localId:meta.localId||`local-${crypto.randomUUID()}`,cloud:meta.cloud||null,dirty:meta.dirty||false,createdAt:meta.createdAt||new Date().toISOString(),updatedAt:new Date().toISOString()};current.chartDrafts=restoreChartDrafts(current.deck,meta.chartDrafts);selected=0;history.clear();$('#saveConflict').classList.add('hidden');$('#saveState').textContent=meta.cloud?'Saved in your account':'Editable template · Draft on this device';renderAll();updateHistory();return current;}
   function select(index){if(!current)return;history.boundary();selected=Math.max(0,Math.min(current.deck.slides.length-1,index));renderFields();renderPreview();}
   function switchLayout(layout){mutate((_d,s)=>{initialiseLayout(s,layout);if(layout!=='chart')delete current.chartDrafts[s.id];},{full:true});}
@@ -87,6 +89,7 @@ export function createEditor({onChange,onBack,onSave,onConflictReload}={}) {
     }
     typing(field,(_d,s)=>{
       if(field==='bullets')s.bullets=value.split('\n').filter(Boolean).slice(0,6);
+      else if(/^columns\.\d+\.bullets$/.test(field))s.columns[Number(field.split('.')[1])].bullets=value.split('\n').filter(Boolean).slice(0,4).map(v=>v.slice(0,160));
       else if(field==='table'){const rows=value.split('\n').map(row=>row.split('\t').slice(0,5));s.table={headers:rows[0]||[],rows:rows.slice(1,7)};}
       else{const path=field.split('.');let target=s;for(const key of path.slice(0,-1))target=target[key];target[path.at(-1)]=value;}
     });
@@ -104,6 +107,8 @@ export function createEditor({onChange,onBack,onSave,onConflictReload}={}) {
   $('#moveSlideDown').addEventListener('click',()=>mutate(d=>{if(selected<d.slides.length-1){[d.slides[selected+1],d.slides[selected]]=[d.slides[selected],d.slides[selected+1]];selected++;}},{full:true}));
   function inspectorTab(design){designOpen=design;$('#contentTab').classList.toggle('active',!design);$('#designTab').classList.toggle('active',design);$('#contentTab').setAttribute('aria-selected',String(!design));$('#designTab').setAttribute('aria-selected',String(design));$('#contentInspector').classList.toggle('hidden',design);$('#designInspector').classList.toggle('hidden',!design);}
   $('#contentTab').addEventListener('click',()=>inspectorTab(false));$('#designTab').addEventListener('click',()=>inspectorTab(true));
+  function setMobilePanel(panel){$('#editorView').dataset.mobilePanel=panel;$$('[data-mobile-panel]').forEach(b=>{b.classList.toggle('active',b.dataset.mobilePanel===panel);b.setAttribute('aria-pressed',String(b.dataset.mobilePanel===panel));});if(panel==='design'||panel==='edit')inspectorTab(panel==='design');}
+  $$('[data-mobile-panel]').forEach(b=>b.addEventListener('click',()=>setMobilePanel(b.dataset.mobilePanel)));
   $('#editorTemplateGrid').addEventListener('click',event=>{const b=event.target.closest('[data-template]');if(b)mutate(d=>{d.template=b.dataset.template;d.brand.accent='';},{full:true});});
   $('#editBrandName').addEventListener('input',event=>typing('brand.name',d=>{d.brand.name=event.target.value;}));$('#editBrandFooter').addEventListener('input',event=>typing('brand.footer',d=>{d.brand.footer=event.target.value;}));$('#editBrandColor').addEventListener('input',event=>typing('brand.accent',d=>{d.brand.accent=event.target.value;}));$('#resetEditorAccent').addEventListener('click',()=>mutate(d=>{d.brand.accent='';},{full:true}));$('#editAspect').addEventListener('change',event=>mutate(d=>{d.aspect=event.target.value;},{full:true}));
   $('#editorView').addEventListener('focusout',()=>history.boundary());
@@ -122,6 +127,7 @@ export function createEditor({onChange,onBack,onSave,onConflictReload}={}) {
     try{
       const deck=checkedDeck(),mod=await import('../lib/exports.mjs'),name=mod.fileName(deck.title);
       if(type==='pptx')mod.downloadBytes(await mod.exportPptx(deck),name+'.pptx','application/vnd.openxmlformats-officedocument.presentationml.presentation');
+      if(type==='html')mod.downloadBytes(await mod.exportHtml(deck),name+'-player.html','text/html;charset=utf-8');
       if(type==='pdf')mod.downloadBytes(await mod.exportPdf(deck),name+'.pdf','application/pdf');
       if(type==='svg')mod.downloadBytes(mod.exportSvg(deck,selected),`${name}-slide-${selected+1}.svg`,'image/svg+xml');
       if(type==='json')mod.downloadBytes(new TextEncoder().encode(JSON.stringify(deck,null,2)),name+'.lumadeck.json','application/json');
@@ -149,7 +155,8 @@ export function createEditor({onChange,onBack,onSave,onConflictReload}={}) {
   });
   function renderPresentation(){
     if(!current)return;
-    $('#presentSlide').innerHTML=sceneSvg(slideScene(current.deck,selected));$('#presentTitle').textContent=current.deck.title;$('#presentPage').textContent=`${selected+1} / ${current.deck.slides.length}`;$('#presentPrevious').disabled=selected===0;$('#presentNext').disabled=selected===current.deck.slides.length-1;
+    const motion=normaliseMotion(slide().motion),player=$('#presentSlide');player.innerHTML=sceneSvg(slideScene(current.deck,selected));player.dataset.motion=motion.preset;player.style.setProperty('--motion-duration',motion.duration+'ms');player.style.setProperty('--motion-delay',motion.delay+'ms');$('#presentTitle').textContent=current.deck.title;$('#presentPage').textContent=`${selected+1} / ${current.deck.slides.length}`;$('#presentPrevious').disabled=selected===0;$('#presentNext').disabled=selected===current.deck.slides.length-1;
+    scheduleAutoplay();
     $('#presentNotesText').textContent=slide().notes||'No speaker notes on this slide.';$('#presentNextPreview').innerHTML=selected+1<current.deck.slides.length?sceneSvg(slideScene(current.deck,selected+1)):'<p>End of presentation.</p>';
   }
   function renderClock(){
@@ -157,11 +164,13 @@ export function createEditor({onChange,onBack,onSave,onConflictReload}={}) {
     $('#presentElapsed').textContent=formatElapsed(seconds);$('#presentElapsed').classList.toggle('overtime',seconds>=target);$('#presentProgress').value=Math.min(seconds,target);$('#presentProgress').max=target;
     $('#pauseRehearsal').textContent=clock.running?'Pause timer':'Resume timer';$('#pauseRehearsal').setAttribute('aria-pressed',String(!clock.running));
   }
-  function stopPresentation(){document.body.classList.remove('presenting');clearInterval(rehearsalTimer);rehearsalTimer=null;clock.pause();blackout=false;$('#presentStage').classList.remove('blacked-out');$('#blackoutPresentation').setAttribute('aria-pressed','false');if($('#presentDialog').open)$('#presentDialog').close();if(document.fullscreenElement===$('#presentDialog'))void document.exitFullscreen().catch(()=>{});}
-  function toggleBlackout(){blackout=!blackout;$('#presentStage').classList.toggle('blacked-out',blackout);$('#blackoutPresentation').setAttribute('aria-pressed',String(blackout));}
+  function scheduleAutoplay(){clearTimeout(autoplayTimer);if(!current||!$('#presentDialog').open||!autoplay||blackout||document.hidden)return;const seconds=normaliseMotion(slide().motion).advance;if(seconds>0&&selected<current.deck.slides.length-1)autoplayTimer=setTimeout(()=>select(selected+1),seconds*1000);}
+  $('#presentAutoplay').addEventListener('change',event=>{autoplay=event.target.checked;scheduleAutoplay();});document.addEventListener('visibilitychange',scheduleAutoplay);
+  function stopPresentation(){clearTimeout(autoplayTimer);autoplay=false;$('#presentAutoplay').checked=false;document.body.classList.remove('presenting');clearInterval(rehearsalTimer);rehearsalTimer=null;clock.pause();blackout=false;$('#presentStage').classList.remove('blacked-out');$('#blackoutPresentation').setAttribute('aria-pressed','false');if($('#presentDialog').open)$('#presentDialog').close();if(document.fullscreenElement===$('#presentDialog'))void document.exitFullscreen().catch(()=>{});}
+  function toggleBlackout(){blackout=!blackout;$('#presentStage').classList.toggle('blacked-out',blackout);$('#blackoutPresentation').setAttribute('aria-pressed',String(blackout));scheduleAutoplay();}
   function toggleNotes(){const hidden=$('#presentNotesPanel').classList.toggle('hidden');$('#togglePresentNotes').setAttribute('aria-pressed',String(!hidden));$('#presentStage').classList.toggle('with-notes',!hidden);}
   async function toggleFullscreen(){try{if(document.fullscreenElement===$('#presentDialog'))await document.exitFullscreen();else if($('#presentDialog').requestFullscreen)await $('#presentDialog').requestFullscreen();else throw new Error();}catch{toast('Fullscreen is unavailable here. Presentation view remains open.',true);}}
-  $('#presentButton').addEventListener('click',()=>{if(!current)return;try{checkedDeck();}catch(error){toast(error.message,true);return;}history.boundary();blackout=false;$('#presentStage').classList.remove('blacked-out');$('#blackoutPresentation').setAttribute('aria-pressed','false');renderPresentation();clock.pause();clock.reset();clock.start();renderClock();document.body.classList.add('presenting');$('#presentDialog').showModal();clearInterval(rehearsalTimer);rehearsalTimer=setInterval(renderClock,500);});
+  $('#presentButton').addEventListener('click',()=>{if(!current)return;try{checkedDeck();}catch(error){toast(error.message,true);return;}history.boundary();blackout=false;$('#presentStage').classList.remove('blacked-out');$('#blackoutPresentation').setAttribute('aria-pressed','false');renderPresentation();clock.pause();clock.reset();clock.start();renderClock();document.body.classList.add('presenting');$('#presentDialog').showModal();scheduleAutoplay();clearInterval(rehearsalTimer);rehearsalTimer=setInterval(renderClock,500);});
   $('#closePresentation').addEventListener('click',stopPresentation);$('#presentDialog').addEventListener('close',stopPresentation);
   $('#presentPrevious').addEventListener('click',()=>select(selected-1));$('#presentNext').addEventListener('click',()=>select(selected+1));$('#togglePresentNotes').addEventListener('click',toggleNotes);$('#blackoutPresentation').addEventListener('click',toggleBlackout);$('#fullscreenPresentation').addEventListener('click',()=>void toggleFullscreen());
   $('#pauseRehearsal').addEventListener('click',()=>{if(clock.running)clock.pause();else clock.start();renderClock();});$('#resetRehearsal').addEventListener('click',()=>{clock.reset();renderClock();});$('#rehearsalMinutes').addEventListener('input',renderClock);
@@ -182,5 +191,7 @@ export function createEditor({onChange,onBack,onSave,onConflictReload}={}) {
     if(typingTarget||modified||event.altKey||event.target.closest('button,a'))return;
     if(event.key==='ArrowLeft'){event.preventDefault();select(selected-1);}if(event.key==='ArrowRight'){event.preventDefault();select(selected+1);}
   });
-  return {open,select,exportFile,checkedDeck,get current(){return current;},get selected(){return selected;},markSaved(cloud,savedDeck){if(!current)return;current.cloud=cloud;current.dirty=(savedDeck?JSON.stringify(current.deck)!==savedDeck:false)||Object.keys(current.chartDrafts).length>0;$('#saveState').textContent=current.dirty?'Newer edits are saved on this device':'Saved in your account · Version '+cloud.version;onChange?.(current);},showConflict(){const box=$('#saveConflict');box.classList.remove('hidden');},clear(){stopPresentation();$('#findDialog').close();current=null;history.clear();updateHistory();for(const id of ['slidePreview','slideThumbnails','layoutFields','presentSlide','presentNextPreview','findResults'])$('#'+id).replaceChildren();for(const id of ['presentTitle','presentNotesText','editorValidation','findSummary','findError'])$('#'+id).textContent='';for(const id of ['deckTitle','slideTitle','slideKicker','speakerNotes','slideSources','findText','replaceText'])$('#'+id).value='';},cloneAsDevice(){if(!current)return;current.cloud=null;current.localId=`local-${crypto.randomUUID()}`;changed();$('#saveConflict').classList.add('hidden');},reloadCloud(){if(current?.cloud)onConflictReload?.(current.cloud.id);}};
+  const motionStyle=document.createElement('style');motionStyle.textContent=motionCss();document.head.append(motionStyle);
+  const deep=createDeepEditor({getCurrent:()=>current,getSlide:slide,getSelected:()=>selected,getCheckedDeck:checkedDeck,mutate,typing,select,setMobilePanel,onAi,previewMotion:()=>$('#presentButton').click()});setMobilePanel('slides');
+  return {open,select,exportFile,checkedDeck,setAiAvailable:deep.availability,get current(){return current;},get selected(){return selected;},markSaved(cloud,savedDeck){if(!current)return;current.cloud=cloud;current.dirty=(savedDeck?JSON.stringify(current.deck)!==savedDeck:false)||Object.keys(current.chartDrafts).length>0;$('#saveState').textContent=current.dirty?'Newer edits are saved on this device':'Saved in your account · Version '+cloud.version;onChange?.(current);},showConflict(){const box=$('#saveConflict');box.classList.remove('hidden');},clear(){deep.clear();stopPresentation();$('#findDialog').close();current=null;history.clear();updateHistory();for(const id of ['slidePreview','slideThumbnails','layoutFields','presentSlide','presentNextPreview','findResults'])$('#'+id).replaceChildren();for(const id of ['presentTitle','presentNotesText','editorValidation','findSummary','findError'])$('#'+id).textContent='';for(const id of ['deckTitle','slideTitle','slideKicker','speakerNotes','slideSources','findText','replaceText'])$('#'+id).value='';},cloneAsDevice(){if(!current)return;current.cloud=null;current.localId=`local-${crypto.randomUUID()}`;changed();$('#saveConflict').classList.add('hidden');},reloadCloud(){if(current?.cloud)onConflictReload?.(current.cloud.id);}};
 }

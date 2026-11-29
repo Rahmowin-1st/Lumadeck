@@ -21,6 +21,33 @@ The generation pipeline calls Google directly from the server using Gemini 4 Car
 GEMINI_API_KEY is absent. The live API reports key_required. No real Google call or
 paid inference occurred. A missing key creates no fake queued job or substitute deck.
 
+## Mobile and deep editing — Studio 2.1.0
+
+Phone editing now uses Slides / Edit / Design / Notes panels, larger touch targets,
+16px inputs and a cell-based table editor. Slide-specific style/font/scale/colour,
+presentation metadata/footer options, persistent AI instructions and motion/timing
+are editable in the app. HTML export is an animated, offline audience player;
+PDF/PPTX remain static. Reduced motion, manual navigation and autoplay controls apply.
+
+AI edit creates a separate account copy. The server validates the source snapshot,
+merges only selected slides, preserves IDs/design and protects charts/tables/metrics
+by default. Quality checks can compose an improvement instruction. The model is
+asked to plan and review inside one response; each revision is a single bounded
+provider request under the existing job quotas, never an unbounded loop.
+
+Local evidence: 55 tests, build/check and HTTP integration passed. Mobile browser
+checks covered table edits/row-column actions, actual setting persistence, 44px dock,
+no page overflow, saved custom motion, automatic repair instructions and a synthetic
+one-slide revision that kept the original copy. The actual downloaded HTML player
+was opened: rise animation at 0.85 seconds, timed advance to slide 2, blackout and
+no console/CSP errors passed. Speaker notes were excluded from its bytes.
+
+The release's exact commit, hosted Edge version/deployment and final live checks
+are recorded in the workspace LUMADECK_VERIFICATION.json. The previous Studio
+function v3 was saved as a rollback source before deploying this backend change.
+No schema/credential/billing changes are required. Real Gemini acceptance remains
+pending the owner key; provider calls and credits used in this work are zero.
+
 ## Editor upgrade — 29 November 2026
 
 The continuation upgrade adds a 50-group Undo/Redo history, Unicode Find & replace,
@@ -75,7 +102,8 @@ The final workspace report records the latest deployment and source/archive hash
 Exact Vercel target: prj_fzDfhMUCoVaLISlj8xG48XG1TgNC,
 team_ElhFy01AZZQJOr4QD0I984kJ, project lumadeck-mobile.
 Supabase target: jqpeohbbbmnoujxaiutr. Only Lumadeck schema/functions were edited.
-lumadeck-studio-api is ACTIVE version 3, custom session authentication, verify_jwt=false.
+Previous lumadeck-studio-api version 3 used custom session authentication, verify_jwt=false.
+The 2.1 release retains that authentication; current deployed version is in the verification JSON.
 Function build SHA-256: 040666b9263c66163d597e344fef71d9920768a00447fa1cbbf3203587e69b6c.
 private.lumadeck_studio_decks has RLS and no public/anon/authenticated grants.
 The advisor INFO about having no policy is intentional for this backend-only table.

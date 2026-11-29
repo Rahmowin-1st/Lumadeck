@@ -6,7 +6,7 @@ export function postgresStore(sql) {
     async authenticate(token){const user=(await sql`select public.ld_edge_session(${token}) as user_data`)[0]?.user_data;return user?.userId?{id:user.userId,email:user.email}:null;},
     async list(userId){
       await sql`update private.lumadeck_studio_decks set status='failed',error_code='INTERRUPTED',error_message='The generation worker was interrupted. Try again manually.',updated_at=now() where user_id=${userId}::uuid and status in ('queued','generating') and updated_at < now()-interval '5 minutes'`;
-      return (await sql`select id,user_id,title,status,progress,model,error_message,error_code,version,created_at,updated_at from private.lumadeck_studio_decks where user_id=${userId}::uuid order by updated_at desc limit 100`).map(summary);
+      return (await sql`select id,user_id,title,status,progress,model,error_message,error_code,version,created_at,updated_at from private.lumadeck_studio_decks where user_id=${userId}::uuid order by updated_at desc limit 200`).map(summary);
     },
     async create(userId,spec,key,model){return sql.begin(async tx=>{
       await tx`select pg_advisory_xact_lock(hashtextextended(${userId}, 72026))`;

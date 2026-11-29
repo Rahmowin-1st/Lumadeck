@@ -65,6 +65,40 @@ background-tab delays and excludes pauses; it resets for each new presentation.
 
 ## Development and verification
 
+### Mobile, slide settings and AI revision
+
+At phone width the editor has a fixed Slides / Edit / Design / Notes dock, 44px
+primary touch controls and 16px form text. The table grid supports direct cell
+editing, adding/removing rows and columns, and rectangular spreadsheet paste.
+Overflow stays inside the table or thumbnail rail. Desktop keeps its inspector.
+
+Each slide can override its design system, accent, background, headline font and
+text scale (80–120%). These settings use the same SVG/PDF/PPTX scene renderer.
+Presentation settings include subtitle, summary, language, footer and slide numbers.
+
+Slide motion includes none, fade, rise, slide and gentle zoom, 150–1600ms duration,
+0–1000ms delay and 0–120 seconds before advancing. Zero means manual advance.
+Present has an explicit autoplay switch; hidden tabs and a blank screen pause
+scheduled advances. Reduced-motion preferences disable entrance animation.
+Animated HTML export is a self-contained player with a hashed-script CSP, navigation,
+blackout and optional autoplay. It excludes speaker notes and makes no network calls.
+PDF, SVG and editable PPTX exports remain static; motion metadata stays in project JSON.
+
+AI edit revises the current slide or the whole deck into a new account copy.
+Standing instructions travel with the project. Self-review tells Gemini to plan,
+critique and refine inside one response. The local quality panel checks text fit,
+repetition, density, custom contrast and missing chart evidence; it can compose
+the repair instruction itself. This is a layout/content review, not fact verification.
+Each submitted revision uses one provider request and the existing generation quotas.
+The server merges only selected target slides, preserves their IDs/design and leaves
+other slides untouched. Charts, tables and metric values are protected by default;
+the explicit data-protection control can be turned off for deliberate data changes.
+The original saved deck stays intact. Provider responses are bounded to 4 MiB;
+there are no automatic paid retries or unbounded self-improvement loops.
+
+Real Gemini revision and generation acceptance still requires the owner key.
+The synthetic local fixture verifies UI/job behavior without calling a real model.
+
 Use Node 24. Dependencies and lockfile are pinned.
 
 ```sh
