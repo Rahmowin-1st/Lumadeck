@@ -65,6 +65,37 @@ background-tab delays and excludes pauses; it resets for each new presentation.
 
 ## Development and verification
 
+### Device recovery and multiple tabs (Studio 2.2)
+
+The Recovery button saves a manual checkpoint, lists up to three restore points
+and opens an earlier state as a separate draft. Before changed content is written,
+the previous state is captured at most once every five minutes. Checkpoints stay
+in this browser and rotate after three points; account saves are separate.
+
+Download recovery backup works with unfinished chart input and a blank slide
+headline. Import the .lumadeck-backup.json file using My presentations → Import
+project. The backup includes slide content and pending chart text; it excludes
+account identifiers, session data and internal device revisions. Ordinary editable
+project imports still work.
+
+Updated tabs coordinate device writes with Web Locks and compare per-draft
+revisions. A stale tab keeps its edits in memory and offers a separate draft or
+keeps a copy before opening the saved version. Unrelated draft saves merge with
+the latest library. Opening a draft without edits does not change its revision.
+There is no silent 20-draft eviction: up to 200 drafts can be retained, subject to
+browser storage capacity. Capacity, corrupt storage or quota failures leave the
+existing stored data unchanged and show a recovery action. Unreadable individual
+records are kept while healthy drafts remain accessible.
+
+If a browser cannot provide Web Locks, device writes are refused visibly; account
+saves and downloadable backups remain available. Pending or failed device writes
+activate the browser's leave-page guard where supported. Signing out clears
+account-scoped restore points and updates other open tabs too. Browser data is
+local to this origin/device and is not a cloud backup.
+
+Implementation references: [Web Locks](https://developer.mozilla.org/en-US/docs/Web/API/Web_Locks_API)
+and [storage events](https://developer.mozilla.org/en-US/docs/Web/API/Window/storage_event).
+
 ### Mobile, slide settings and AI revision
 
 At phone width the editor has a fixed Slides / Edit / Design / Notes dock, 44px

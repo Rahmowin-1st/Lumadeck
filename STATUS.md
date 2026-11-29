@@ -21,6 +21,27 @@ The generation pipeline calls Google directly from the server using Gemini 4 Car
 GEMINI_API_KEY is absent. The live API reports key_required. No real Google call or
 paid inference occurred. A missing key creates no fake queued job or substitute deck.
 
+## Draft recovery — frontend 2.2.0
+
+The Recovery dialog adds three local restore points, manual checkpoints and
+lossless recovery backups for unfinished chart edits. Restore creates a separate
+draft. Web Locks and per-draft revisions prevent cooperating updated tabs from
+overwriting stale work. New writes merge with the latest library. The 20-draft
+silent eviction is removed; capacity/quota/corruption failures preserve existing
+stored bytes and show a backup/recovery path. A read-only tab open is a no-op.
+
+Local evidence: 63 tests, build/static and HTTP integration. Actual browser flows
+covered checkpoint creation, restoring a separate copy, concurrent stale edits
+and their safe fork, real backup download/import with a trailing-comma chart,
+subsequent account fixture save, mobile dialog fit and cross-tab sign-out clearing.
+The local auth fixture now supports explicit synthetic sign-out/revocation; no
+real account credentials or provider calls are involved.
+
+This is a frontend release. Backend Studio 2.1.0 / Edge v4, schema and Gemini
+configuration remain unchanged. Current cloud/CI/browser evidence is recorded
+in the workspace verification JSON after release. Local history is browser-scoped;
+real phone and PowerPoint desktop acceptance remain pending.
+
 ## Mobile and deep editing — Studio 2.1.0
 
 Phone editing now uses Slides / Edit / Design / Notes panels, larger touch targets,

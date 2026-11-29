@@ -5,20 +5,19 @@ import {validateDeck,validateSpec,createTemplateDeck} from '../lib/deck.mjs';
 import {slideScene,sceneSvg} from '../lib/scene.mjs';
 import {createEditor} from './editor.mjs';
 import {createTemplateKit} from '../lib/template-kit.mjs';
+import {createDraftWorkspace} from './draft-workspace.mjs';
+import {importEditableProject} from '../lib/draft-store.mjs';
 const state={user:null,authReady:false,configured:false,serviceReady:false,template:'studio',accent:'',view:'create',filter:'all',category:'All',jobs:[],drafts:[],pendingJob:null,authMode:'signin',saving:false};
 const normalizeUser=user=>user&&(user.userId||user.id)?{id:user.userId||user.id,email:user.email}:null;
 let pollTimer,refreshing=false,authEpoch=0,navigationEpoch=0;
 const storageKey=()=>`lumadeck.studio.drafts.v2.${state.user?.id||'device'}`;
 const preview=deck=>sceneSvg(slideScene(deck,0));
 const templatePreview=id=>preview(createTemplateDeck(id));
-function readDrafts(){try{const value=JSON.parse(localStorage.getItem(storageKey())||'[]');state.drafts=Array.isArray(value)?value.filter(d=>d?.localId&&d?.deck?.slides).slice(0,20):[];}catch{state.drafts=[];}updateBadge();}
-function saveDraft(current){
-  if(!current)return false;
-  const record=structuredClone(current),next=[record,...state.drafts.filter(d=>d.localId!==record.localId)].slice(0,20);
-  try{localStorage.setItem(storageKey(),JSON.stringify(next));state.drafts=next;$('#saveState').textContent=current.dirty?'Saved on this device · Save to sync your account':current.cloud?'Saved in your account · Version '+current.cloud.version:'Saved on this device';$('#saveState').classList.remove('warning');updateBadge();return true;}
-  catch{$('#saveState').textContent='Device storage is full · Export a project backup';$('#saveState').classList.add('warning');return false;}
-}
+let draftWorkspace;
+function readDrafts(){draftWorkspace.refresh();}
+function saveDraft(current){return draftWorkspace.save(current);}
 const editor=createEditor({onChange:saveDraft,onBack:()=>showView('library'),onSave:()=>void saveCloud(),onConflictReload:id=>void openCloud(id),onAi:submitRevision});
+draftWorkspace=createDraftWorkspace({getKey:storageKey,getEditor:()=>editor,onOpen:openDeck,onSessionCleared:sessionExpired,onLibrary:(drafts,message)=>{state.drafts=drafts;state.draftNotice=message;updateBadge();if(state.view==='library')renderLibrary();}});
 async function submitRevision(spec){
   if(!state.user){openAuth();return false;}
   const userId=state.user.id,epoch=authEpoch;let data;
@@ -35,7 +34,7 @@ function showView(view){
   $('#main').focus({preventScroll:true});window.scrollTo({top:0,behavior:'instant'});
 }
 document.addEventListener('click',event=>{const b=event.target.closest('[data-view]');if(b)showView(b.dataset.view);});
-function openDeck(deck,meta={}){const current=editor.open(deck,meta);saveDraft(current);showView('editor');}
+async function openDeck(deck,meta={},recovered=false){const epoch=++navigationEpoch;if(!recovered&&!await draftWorkspace.prepareOpen())return;if(epoch!==navigationEpoch)return;const current=editor.open(deck,meta);draftWorkspace.bind(current,meta);void saveDraft(current);showView('editor');}
 function startTemplate(id=state.template,fullKit=false){const deck=fullKit?createTemplateKit(id):createTemplateDeck(id);deck.brand={name:$('#brandName').value,accent:state.accent,footer:$('#brandFooter').value};deck.aspect=$('#aspect').value;deck.ai={instructions:$('#customInstructions').value,selfReview:$('#selfReview').checked,quality:$('#quality').value};openDeck(deck);}
 function selectedTemplate(){const t=getTemplate(state.template,{accent:state.accent}),sample=createTemplateDeck(state.template);sample.brand.accent=state.accent;$('#selectedTemplatePreview').innerHTML=preview(sample);$('#selectedTemplateName').textContent=t.name;$('#selectedTemplateCategory').textContent=t.category+' / Ready to make your own';$('#selectedTemplateColors').innerHTML=[t.bg,t.ink,t.accent,t.panel].map(c=>`<i style="background:${c}"></i>`).join('');$('#brandColor').value=t.accent;}
 function useTemplate(id){state.template=id;state.accent='';selectedTemplate();showView('create');toast(getTemplate(id).name+' design selected.');}
@@ -63,12 +62,12 @@ function notice(message=''){$('#libraryNotice').textContent=message;$('#libraryN
 function renderLibrary(){
   updateBadge();const linked=new Set(state.drafts.map(d=>d.cloud?.id).filter(Boolean));
   const items=[...state.drafts.map(d=>({kind:'device',id:d.localId,title:d.deck.title,deck:d.deck,updatedAt:d.updatedAt,cloud:d.cloud,dirty:d.dirty})),...state.jobs.filter(j=>!linked.has(j.id)||state.filter==='cloud').map(j=>({...j,kind:'cloud'}))].filter(d=>state.filter==='all'||d.kind===state.filter).sort((a,b)=>new Date(b.updatedAt)-new Date(a.updatedAt));
-  $('#presentationLibrary').innerHTML=items.length?items.map(d=>`<button class="presentation-card" data-open-${d.kind}="${d.id}"><div class="presentation-art">${d.deck?preview(d.deck):`<div class="job-placeholder">${d.status==='failed'?'↻':d.status==='ready'?'✳':'◌'}</div>`}</div><div class="presentation-card-body"><h3>${e(d.title)}</h3><div class="presentation-meta"><span class="status-chip ${e(d.status||'ready')}">${d.kind==='device'?(d.dirty?'Device draft · Unsynced':d.cloud?'Device & account':'On this device'):d.status==='ready'?'In your account':d.status==='failed'?'Generation interrupted':d.status==='queued'?'Queued':'Gemini is creating'}</span><time>${relativeTime(d.updatedAt)}</time></div>${['queued','generating'].includes(d.status)?`<div class="job-progress"><i style="width:${Number(d.progress)||5}%"></i></div>`:''}${d.status==='failed'?`<p class="job-error">${e(d.error)}</p>`:''}</div></button>`).join(''):`<div class="empty-library"><span data-icon="layers"></span><h2>Your next story starts here.</h2><p>${state.filter==='cloud'&&!state.user?'Sign in to find presentations saved to your account.':'Start with a design template, or import an editable project backup.'}</p><button class="button button-primary" data-view="templates">Explore templates <span>↗</span></button><button class="text-button import-project" data-import>Import a project</button></div>`;
-  if(!state.user)notice('Device drafts stay in this browser. Sign in to save presentations to your account.');hydrateIcons($('#presentationLibrary'));
+  $('#presentationLibrary').innerHTML=items.length?items.map(d=>`<button class="presentation-card" data-open-${d.kind}="${e(d.id)}"><div class="presentation-art">${d.deck?preview(d.deck):`<div class="job-placeholder">${d.status==='failed'?'↻':d.status==='ready'?'✳':'◌'}</div>`}</div><div class="presentation-card-body"><h3>${e(d.title)}</h3><div class="presentation-meta"><span class="status-chip ${e(d.status||'ready')}">${d.kind==='device'?(d.dirty?'Device draft · Unsynced':d.cloud?'Device & account':'On this device'):d.status==='ready'?'In your account':d.status==='failed'?'Generation interrupted':d.status==='queued'?'Queued':'Gemini is creating'}</span><time>${relativeTime(d.updatedAt)}</time></div>${['queued','generating'].includes(d.status)?`<div class="job-progress"><i style="width:${Number(d.progress)||5}%"></i></div>`:''}${d.status==='failed'?`<p class="job-error">${e(d.error)}</p>`:''}</div></button>`).join(''):`<div class="empty-library"><span data-icon="layers"></span><h2>Your next story starts here.</h2><p>${state.filter==='cloud'&&!state.user?'Sign in to find presentations saved to your account.':'Start with a design template, or import an editable project backup.'}</p><button class="button button-primary" data-view="templates">Explore templates <span>↗</span></button><button class="text-button import-project" data-import>Import a project</button></div>`;
+  notice(state.draftNotice||(!state.user?'Device drafts stay in this browser. Sign in to save presentations to your account.':''));hydrateIcons($('#presentationLibrary'));
 }
-$('#presentationLibrary').addEventListener('click',event=>{const local=event.target.closest('[data-open-device]'),cloud=event.target.closest('[data-open-cloud]');if(local){const d=state.drafts.find(v=>v.localId===local.dataset.openDevice);try{if(d)openDeck(d.deck,d);}catch(error){toast(error.message,true);}}if(cloud)void openCloud(cloud.dataset.openCloud);});
+$('#presentationLibrary').addEventListener('click',async event=>{const local=event.target.closest('[data-open-device]'),cloud=event.target.closest('[data-open-cloud]');if(local){const d=state.drafts.find(v=>v.localId===local.dataset.openDevice);try{if(d)await openDeck(d.deck,d);}catch(error){toast(error.message,true);}}if(cloud)void openCloud(cloud.dataset.openCloud);});
 $('#libraryFilters').addEventListener('click',event=>{const b=event.target.closest('[data-library]');if(!b)return;state.filter=b.dataset.library;$$('[data-library]').forEach(v=>v.classList.toggle('active',v===b));renderLibrary();});
-$('#refreshLibrary').addEventListener('click',()=>void refreshCloud(true));
+$('#refreshLibrary').addEventListener('click',()=>{readDrafts();void refreshCloud(true);});
 function schedulePoll(){clearTimeout(pollTimer);if(state.user&&state.jobs.some(j=>['queued','generating'].includes(j.status)))pollTimer=setTimeout(()=>void refreshCloud(),4500);}
 async function refreshCloud(explicit=false){
   if(!state.user||refreshing)return;refreshing=true;const userId=state.user.id;
@@ -79,7 +78,7 @@ async function refreshCloud(explicit=false){
 async function openCloud(id){
   const userId=state.user?.id;if(!userId){openAuth();return;}const epoch=++navigationEpoch;
   try{const {job}=await request('/api/studio/decks/'+id);if(state.user?.id!==userId||epoch!==navigationEpoch)return;if(job.status==='failed'){toast(job.error||'Generation did not finish. Try a revised brief manually.',true);return;}if(job.status!=='ready'||!job.deck){toast('Gemini is still creating this presentation.');schedulePoll();return;}
-    const local=state.drafts.find(d=>d.cloud?.id===id&&!d.dirty);openDeck(job.deck,{localId:local?.localId,cloud:{id:job.id,version:job.version},createdAt:job.createdAt});
+    const local=state.drafts.find(d=>d.cloud?.id===id&&!d.dirty);await openDeck(job.deck,{...local,localId:local?.localId,cloud:{id:job.id,version:job.version},createdAt:job.createdAt});
   }catch(error){if(state.user?.id===userId&&epoch===navigationEpoch)handleError(error);}
 }
 async function saveCloud(){
@@ -91,7 +90,7 @@ async function saveCloud(){
 }
 $('#reloadSavedDeck').addEventListener('click',()=>editor.reloadCloud());$('#saveAsCopy').addEventListener('click',()=>{editor.cloneAsDevice();void saveCloud();});
 document.addEventListener('click',event=>{if(event.target.closest('[data-import]'))$('#projectFile').click();});
-$('#projectFile').addEventListener('change',async event=>{const file=event.target.files[0];try{if(!file)return;if(file.size>2000000)throw new Error('Choose a LumaDeck project smaller than 2 MB.');const deck=validateDeck(JSON.parse(await file.text()));openDeck(deck);toast('Project imported. Your original file stays unchanged.');}catch(error){toast(error instanceof SyntaxError?'This file is not a valid editable project.':error.message,true);}finally{event.target.value='';}});
+$('#projectFile').addEventListener('change',async event=>{const file=event.target.files[0];try{if(!file)return;if(file.size>2000000)throw new Error('Choose a LumaDeck project smaller than 2 MB.');const project=importEditableProject(JSON.parse(await file.text()));await openDeck(project.deck,{chartDrafts:project.chartDrafts});toast('Project imported. Your original file stays unchanged.');}catch(error){toast(error instanceof SyntaxError?'This file is not a valid editable project.':error.message,true);}finally{event.target.value='';}});
 function renderAccount(){
   const signed=!!state.user;$('#accountText').innerHTML=signed?`${e(state.user.email?.split('@')[0]||'Your account')}<small>Private account workspace</small>`:'Sign in<small>Keep your decks together</small>';
   for(const id of ['authTabs','emailLabel','passwordLabel','authSubmit'])$('#'+id).classList.toggle('hidden',signed);
@@ -108,10 +107,10 @@ for(const [id,mode] of [['signInTab','signin'],['signUpTab','signup']])$('#'+id)
 $('#authDialog').addEventListener('close',()=>{$('#authPassword').value='';$('#authError').textContent='';});
 $('#authForm').addEventListener('submit',async event=>{
   event.preventDefault();if(state.user)return;const loginEpoch=++authEpoch,button=$('#authSubmit');button.disabled=true;$('#authError').textContent='';
-  try{const data=await request('/api/auth-'+state.authMode,{method:'POST',body:{email:$('#authEmail').value.trim(),password:$('#authPassword').value}});if(loginEpoch!==authEpoch)return;state.user=normalizeUser(data.user);readDrafts();renderAccount();$('#authDialog').close();toast('Welcome to your private workspace.');void refreshCloud();}
+  try{const data=await request('/api/auth-'+state.authMode,{method:'POST',body:{email:$('#authEmail').value.trim(),password:$('#authPassword').value}});if(loginEpoch!==authEpoch)return;await draftWorkspace.flush();if(loginEpoch!==authEpoch)return;state.user=normalizeUser(data.user);readDrafts();renderAccount();$('#authDialog').close();toast('Welcome to your private workspace.');void refreshCloud();}
   catch(error){$('#authError').textContent=error.message;}finally{button.disabled=false;}
 });
-async function clearSession(removeDrafts=false){authEpoch++;const prior=state.user?.id;clearTimeout(pollTimer);if(prior&&removeDrafts){try{localStorage.removeItem(storageKey());}catch{}}state.user=null;state.jobs=[];state.pendingJob=null;editor.clear();for(const id of ['brief','sourceText','customInstructions'])$('#'+id).value='';readDrafts();renderAccount();updateCounts();showView('library');}
+async function clearSession(removeDrafts=false){authEpoch++;const prior=state.user?.id;clearTimeout(pollTimer);await draftWorkspace.close(!!prior&&removeDrafts);state.user=null;state.jobs=[];state.pendingJob=null;editor.clear();for(const id of ['brief','sourceText','customInstructions'])$('#'+id).value='';readDrafts();renderAccount();updateCounts();showView('library');}
 async function sessionExpired(){if(state.user){await clearSession();toast('Your session ended. Sign in again to open your account.',true);}}
 $('#signOut').addEventListener('click',async()=>{const button=$('#signOut');button.disabled=true;try{await request('/api/auth-signout',{method:'POST',body:{}});await clearSession(true);$('#authDialog').close();toast('Signed out. Account drafts were cleared from this device.');}catch(error){$('#authError').textContent=error.message;}finally{button.disabled=false;}});
 function handleError(error){if(error.status===401)void sessionExpired();toast(error.message||'Something went wrong. Your draft is preserved.',true);}
@@ -126,5 +125,5 @@ $$('[data-appearance]').forEach(b=>b.addEventListener('click',()=>{appearance=b.
 applyAppearance();hydrateIcons();selectedTemplate();renderTemplates();updateCounts();readDrafts();
 void serviceStatus();
 const initialAuthEpoch=authEpoch;
-void request('/api/auth-session').then(data=>{if(initialAuthEpoch!==authEpoch)return;state.user=normalizeUser(data.user);readDrafts();renderAccount();void refreshCloud();}).catch(error=>{if(error.status!==401)$('#accountText').innerHTML='Sign in<small>Account service unavailable</small>';}).finally(()=>{state.authReady=true;});
+void request('/api/auth-session').then(async data=>{if(initialAuthEpoch!==authEpoch)return;await draftWorkspace.flush();if(initialAuthEpoch!==authEpoch)return;state.user=normalizeUser(data.user);readDrafts();renderAccount();void refreshCloud();}).catch(error=>{if(error.status!==401)$('#accountText').innerHTML='Sign in<small>Account service unavailable</small>';}).finally(()=>{state.authReady=true;});
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&state.user)void refreshCloud();});
