@@ -1,6 +1,6 @@
 import http from 'node:http';import path from 'node:path';import {readFile,stat} from 'node:fs/promises';import {pathToFileURL} from 'node:url';
 import {createStudioHandler} from '../server/handler.mjs';import {memoryStore,generationFixture} from '../tests/fixtures.mjs';
-const types={'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.js':'text/javascript; charset=utf-8','.json':'application/json; charset=utf-8','.svg':'image/svg+xml','.ttf':'font/ttf','.png':'image/png','.jpg':'image/jpeg','.pdf':'application/pdf','.pptx':'application/vnd.openxmlformats-officedocument.presentationml.presentation'};
+const types={'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.js':'text/javascript; charset=utf-8','.json':'application/json; charset=utf-8','.svg':'image/svg+xml','.ttf':'font/ttf','.png':'image/png','.jpg':'image/jpeg','.pdf':'application/pdf','.pptx':'application/vnd.openxmlformats-officedocument.presentationml.presentation','.zip':'application/zip'};
 export async function startServer({port=4888,fixture=false}={}){
   const root=path.resolve('dist'),store=memoryStore(),tasks=new Set(),handler=createStudioHandler({store,apiKey:fixture?'SYNTHETIC_TEST_ONLY':'',allowLocal:true,waitUntil:task=>{tasks.add(task);task.finally(()=>tasks.delete(task));},generate:async spec=>{await new Promise(resolve=>setTimeout(resolve,150));return {deck:generationFixture(spec),model:'SYNTHETIC_TEST_ONLY'};}});
   const server=http.createServer(async(req,res)=>{

@@ -17,6 +17,11 @@ deployment and acceptance evidence; a source/build check is not live AI proof.
    Generation is server-side. An open chat or local computer is not the worker.
 
 Templates cover Minimal, Editorial, Dark, Business, Creative and Education.
+The gallery opens complete 14-layout template kits and offers one-click download
+of all 16 styles. Each kit includes editable PPTX, vector PDF and an importable
+LumaDeck JSON project. The public ZIP contains 48 presentation/project files plus
+the instructions and Noto licence; all its content is clearly marked placeholder
+material. A six-slide quick starter remains available on the Create screen.
 Generation controls include 3–40 slides, 9 languages, audience, 7 purposes,
 5 tones, 3 text densities, speaking time, notes, supplied citations, 16:9/4:3,
 brand name, accent colour and footer. Maximum quality selects Gemini 4 Carbon;

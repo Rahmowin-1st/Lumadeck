@@ -4,6 +4,7 @@ import {TEMPLATES,TEMPLATE_CATEGORIES,getTemplate} from '../lib/templates.mjs';
 import {validateDeck,validateSpec,createTemplateDeck} from '../lib/deck.mjs';
 import {slideScene,sceneSvg} from '../lib/scene.mjs';
 import {createEditor} from './editor.mjs';
+import {createTemplateKit} from '../lib/template-kit.mjs';
 const state={user:null,authReady:false,configured:false,serviceReady:false,template:'studio',accent:'',view:'create',filter:'all',category:'All',jobs:[],drafts:[],pendingJob:null,authMode:'signin',saving:false};
 const normalizeUser=user=>user&&(user.userId||user.id)?{id:user.userId||user.id,email:user.email}:null;
 let pollTimer,refreshing=false,authEpoch=0;
@@ -28,7 +29,7 @@ function showView(view){
 }
 document.addEventListener('click',event=>{const b=event.target.closest('[data-view]');if(b)showView(b.dataset.view);});
 function openDeck(deck,meta={}){const current=editor.open(deck,meta);saveDraft(current);showView('editor');}
-function startTemplate(id=state.template){const deck=createTemplateDeck(id);deck.brand={name:$('#brandName').value,accent:state.accent,footer:$('#brandFooter').value};deck.aspect=$('#aspect').value;openDeck(deck);}
+function startTemplate(id=state.template,fullKit=false){const deck=fullKit?createTemplateKit(id):createTemplateDeck(id);deck.brand={name:$('#brandName').value,accent:state.accent,footer:$('#brandFooter').value};deck.aspect=$('#aspect').value;openDeck(deck);}
 function selectedTemplate(){const t=getTemplate(state.template,{accent:state.accent}),sample=createTemplateDeck(state.template);sample.brand.accent=state.accent;$('#selectedTemplatePreview').innerHTML=preview(sample);$('#selectedTemplateName').textContent=t.name;$('#selectedTemplateCategory').textContent=t.category+' / Ready to make your own';$('#selectedTemplateColors').innerHTML=[t.bg,t.ink,t.accent,t.panel].map(c=>`<i style="background:${c}"></i>`).join('');$('#brandColor').value=t.accent;}
 function useTemplate(id){state.template=id;state.accent='';selectedTemplate();showView('create');toast(getTemplate(id).name+' design selected.');}
 function renderTemplates(){
@@ -36,7 +37,7 @@ function renderTemplates(){
   $('#templateGallery').innerHTML=TEMPLATES.filter(t=>state.category==='All'||t.category===state.category).map(t=>`<article class="template-card"><div class="template-art">${templatePreview(t.id)}</div><div class="template-card-top"><h3>${e(t.name)}</h3><span class="template-category">${t.category}</span></div><p>${t.description}</p><div class="template-card-actions"><button class="button button-secondary" data-use-template="${t.id}">Use this style <span>↗</span></button><button class="button button-secondary" data-edit-template="${t.id}" aria-label="Open editable ${e(t.name)} template">Open template</button></div></article>`).join('');
 }
 $('#templateFilters').addEventListener('click',event=>{const b=event.target.closest('[data-category]');if(b){state.category=b.dataset.category;renderTemplates();}});
-document.addEventListener('click',event=>{const use=event.target.closest('[data-use-template]'),edit=event.target.closest('[data-edit-template]');if(use)useTemplate(use.dataset.useTemplate);if(edit)startTemplate(edit.dataset.editTemplate);});
+document.addEventListener('click',event=>{const use=event.target.closest('[data-use-template]'),edit=event.target.closest('[data-edit-template]');if(use)useTemplate(use.dataset.useTemplate);if(edit)startTemplate(edit.dataset.editTemplate,true);});
 $('#featuredTemplates').innerHTML=['editorial','midnight','swiss'].map(id=>{const t=getTemplate(id);return `<button class="featured-template" data-use-template="${id}"><div>${templatePreview(id)}</div><strong>${t.name}</strong><small>${t.category} / ${t.heading==='serif'?'Expressive & considered':'Clear & confident'}</small></button>`;}).join('');
 $('#browseTemplates').addEventListener('click',()=>showView('templates'));$('#startTemplate').addEventListener('click',()=>startTemplate());
 $('#brandColor').addEventListener('input',event=>{state.accent=event.target.value;selectedTemplate();});$('#resetBrandColor').addEventListener('click',()=>{state.accent='';selectedTemplate();});

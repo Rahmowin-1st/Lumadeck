@@ -4,6 +4,7 @@ const api=(route,{method='GET',token='owner-token',body}={})=>fetch(s.url+route,
 try{
   const home=await fetch(s.url);assert.equal(home.status,200);assert.match(await home.text(),/studio\/studio.js/);checks.push('built HTML and module entry');
   for(const asset of ['/studio/studio.js','/studio.css','/assets/fonts/NotoSans-Regular.ttf','/v4.html','/app.js'])assert.equal((await fetch(s.url+asset)).status,200);checks.push('browser bundle, fonts and classic assets');
+  const pack=await fetch(s.url+'/downloads/LumaDeck-16-Design-Templates.zip');assert.equal(pack.status,200);assert.match(pack.headers.get('content-type'),/application\/zip/);assert.ok((await pack.arrayBuffer()).byteLength>500000);checks.push('real downloadable template pack over HTTP');
   assert.equal((await api('/api/studio/decks',{token:'unknown'})).status,401);checks.push('HTTP authentication');
   const created=await api('/api/studio/decks',{method:'POST',body:{deck:createTemplateDeck()}});assert.equal(created.status,201);const job=(await created.json()).job;
   assert.equal((await api('/api/studio/decks/'+job.id,{token:'other-token'})).status,404);checks.push('two-user ownership isolation');
