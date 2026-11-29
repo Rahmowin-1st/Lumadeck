@@ -1,7 +1,10 @@
-import {readFile,readdir,stat} from 'node:fs/promises';import {spawnSync} from 'node:child_process';import {createHash} from 'node:crypto';import assert from 'node:assert/strict';
+import {readFile,readdir,stat} from 'node:fs/promises';import {execFile} from 'node:child_process';import {promisify} from 'node:util';import {createHash} from 'node:crypto';import assert from 'node:assert/strict';
 import JSZip from 'jszip';import {PDFDocument} from 'pdf-lib';
 async function files(root){return (await Promise.all((await readdir(root)).map(async name=>{const p=root+'/'+name;return (await stat(p)).isDirectory()?files(p):[p];}))).flat();}
-for(const root of ['lib','src','server','scripts','tests'])for(const file of await files(root))if(file.endsWith('.mjs')){const result=spawnSync(process.execPath,['--check',file],{encoding:'utf8'});assert.equal(result.status,0,result.stderr);}
+const run=promisify(execFile),syntaxFiles=(await Promise.all(['lib','src','server','scripts','tests'].map(files))).flat().filter(file=>file.endsWith('.mjs'));
+// Bound concurrency and each process: Windows process startup should not turn a
+// syntax pass into an unbounded serial wait. Every file still uses Node's parser.
+for(let offset=0;offset<syntaxFiles.length;offset+=4)await Promise.all(syntaxFiles.slice(offset,offset+4).map(async file=>{try{await run(process.execPath,['--check',file],{encoding:'utf8',timeout:30000,windowsHide:true});}catch(error){throw new Error(`Syntax check failed for ${file}: ${error.stderr||error.code||error.signal}`,{cause:error});}}));
 const html=await readFile('studio.html','utf8'),ids=[...html.matchAll(/\bid="([^"]+)"/g)].map(m=>m[1]);assert.equal(ids.length,new Set(ids).size,'Duplicate HTML id');
 const dynamicIds=new Set(['chartDataError']);for(const file of ['src/editor.mjs','src/studio.mjs']){const source=await readFile(file,'utf8');for(const m of source.matchAll(/\$\('#([A-Za-z][\w-]*)'\)/g))assert.ok(ids.includes(m[1])||dynamicIds.has(m[1]),'Missing element #'+m[1]);}
 const cfg=JSON.parse(await readFile('vercel.json','utf8'));assert.equal(cfg.rewrites[0].destination,'/studio.html');const studio=cfg.rewrites.findIndex(r=>r.source==='/api/studio/:path*'),generic=cfg.rewrites.findIndex(r=>r.source==='/api/:path*');assert.ok(studio>=0&&studio<generic,'Studio route must precede legacy wildcard');

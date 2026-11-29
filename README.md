@@ -36,6 +36,33 @@ substitution in PowerPoint can produce small visual differences. Layout warnings
 identify content that should be shortened. Imported/project data is validated;
 unsupported fields and excessive content are bounded.
 
+## Editing and rehearsal
+
+Undo and Redo are available in the editing toolbar. Ctrl/Cmd+Z undoes an edit;
+Ctrl/Cmd+Shift+Z or Ctrl/Cmd+Y redoes it. Successive typing in the same field is
+grouped; changing fields, navigating slides and structural changes stay separate.
+The last 50 edit groups are available until another presentation is opened or
+the page is reloaded. Layout defaults are included in their Undo step.
+
+Find & replace (Ctrl/Cmd+F or Ctrl/Cmd+H while editing) searches the presentation
+title, brand and visible slide content. Match case, Unicode whole words and
+speaker notes are optional. Results open the corresponding slide. Replace all
+is one reversible edit; oversized replacements and empty titles are rejected
+without partial changes. Chart numbers and source references are excluded.
+
+Incomplete chart labels, values or proportions are retained in the device draft,
+including after navigation or a page reload. The preview keeps the last valid
+chart and shows a warning. Correct the inputs before saving, exporting or
+presenting. A temporarily blank slide headline can also reopen for correction.
+
+Present includes speaker notes, an upcoming-slide preview, an elapsed timer,
+a 1–180 minute rehearsal target, pause/resume/reset, a blank screen and optional
+fullscreen. Notes appear on the same screen; hide them before sharing it with
+an audience. Use arrows, Page Up/Down or Space to navigate, Home/End to jump,
+N for notes, B for a blank screen, F for fullscreen and Esc to exit. Fullscreen
+availability depends on the browser. The clock measures elapsed time across
+background-tab delays and excludes pauses; it resets for each new presentation.
+
 ## Development and verification
 
 Use Node 24. Dependencies and lockfile are pinned.

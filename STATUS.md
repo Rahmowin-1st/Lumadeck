@@ -21,7 +21,33 @@ The generation pipeline calls Google directly from the server using Gemini 4 Car
 GEMINI_API_KEY is absent. The live API reports key_required. No real Google call or
 paid inference occurred. A missing key creates no fake queued job or substitute deck.
 
-## Verified application release
+## Editor upgrade — 29 November 2026
+
+The continuation upgrade adds a 50-group Undo/Redo history, Unicode Find & replace,
+and a rehearsal workspace with speaker notes, next-slide preview, elapsed/target
+clock, pause/resume/reset, blackout and optional fullscreen. Undo boundaries separate
+fields, navigation and structural actions. Replace all is atomic, checks text limits,
+and leaves numeric chart data and source references untouched.
+
+Incomplete chart labels, values and chart-type inputs survive slide navigation and
+device-draft reloads. They visibly retain the last valid preview and block account
+save, export and presenting until corrected. New layout defaults are recorded in
+history. Blank draft headlines can reopen for correction. Delayed-save comparisons
+use the edit snapshot, so harmless normalisation does not create a false dirty flag.
+
+Local evidence: 44/44 tests, production build, asset/DOM/font/template checks and
+8 isolated HTTP integration checks passed. Browser access recovered during this
+upgrade. Actual browser checks cover Undo/Redo, Uzbek replacement and its Undo,
+invalid chart navigation/reload/recovery, blocked presentation, corrected chart save,
+notes/next slide, timer pause/reset and blackout. Desktop and 390×844 mobile layouts
+were inspected; mobile grid overflow and hidden icon names were corrected.
+
+This is a frontend upgrade. Supabase function v3, the private schema and the
+server-side Gemini integration are unchanged. GEMINI_API_KEY remains absent;
+there are no real Google calls or provider charges. Current commit/deployment/CI
+and final browser/export evidence are recorded in the workspace verification JSON.
+
+## Previous application release (before editor upgrade)
 
 - Code commit: 53b53744ea139e76fd220b3ff116e108b21c9695
 - Verified production deployment: dpl_B9mxrp1P9bWLpepfUC8ma4q8etWE, READY, main
@@ -64,23 +90,16 @@ Claude's reserved Veltrix workspace and current backend wyxxadrkiugxlevymzwx wer
 
 ## Browser evidence and pending acceptance
 
-28 November: real browser checks passed for template opening, Uzbek editing, changing
-design, adding/editing a chart including negative data, local/account fixture save,
-PPTX/PDF export initiation, presenting and navigation. Gallery/editor screenshots
-are in the workspace outputs; they are dated evidence, not the latest release.
-
-29 November: the final browser recheck could not run because the desktop browser
-transport closed and the in-app webview failed to attach, including after its kernel
-reset. No alternate browser-automation or security workaround was used. The latest
-14-layout gallery flow/download button has build/HTTP/artifact verification; manual
-browser re-acceptance remains pending. Microsoft PowerPoint desktop rendering was
-not opened; PPTX validation is structural, with native editable objects and notes.
+28 November browser evidence remains historical. The early 29 November webview
+attachment problem recovered during the editor upgrade; it is no longer the
+acceptance blocker. Current affected-flow checks are listed above and in the
+workspace verification JSON. Microsoft PowerPoint desktop rendering has not been
+opened; PPTX structure, native editable objects and notes are checked separately.
 
 Remaining acceptance:
 1. Set the owner-supplied GEMINI_API_KEY in Supabase Edge secrets, server-side only.
 2. Run one real 3–6 slide generation, leave/reopen the library, inspect quality/notes,
    edit/save, export and open PPTX/PDF. Confirm actual model access, latency and cost.
-3. Recheck the latest gallery/download/import/editor flow when browser control is restored.
 
 Read README for runtime limits, quotas, secure key setup and rollback. A first local
 build through the alternate Node process exceeded a 30-second timeout; the 60-second

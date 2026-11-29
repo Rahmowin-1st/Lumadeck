@@ -78,7 +78,7 @@ async function openCloud(id){
 async function saveCloud(){
   if(state.saving||!editor.current)return;if(!state.user){openAuth();return;}state.saving=true;$('#saveCloud').disabled=true;
   const userId=state.user.id,localId=editor.current.localId;
-  try{const current=editor.current,deck=editor.checkedDeck(),savedDeck=JSON.stringify(deck),data=current.cloud?await request('/api/studio/decks/'+current.cloud.id,{method:'PATCH',body:{deck,version:current.cloud.version}}):await request('/api/studio/decks',{method:'POST',body:{deck}});if(state.user?.id!==userId)return;if(editor.current?.localId===localId)editor.markSaved({id:data.job.id,version:data.job.version},savedDeck);toast('Saved to your account.');void refreshCloud();}
+  try{const current=editor.current,deck=editor.checkedDeck(),savedDeck=JSON.stringify(current.deck),data=current.cloud?await request('/api/studio/decks/'+current.cloud.id,{method:'PATCH',body:{deck,version:current.cloud.version}}):await request('/api/studio/decks',{method:'POST',body:{deck}});if(state.user?.id!==userId)return;if(editor.current?.localId===localId)editor.markSaved({id:data.job.id,version:data.job.version},savedDeck);toast('Saved to your account.');void refreshCloud();}
   catch(error){if(state.user?.id!==userId)return;if(error.status===409&&editor.current?.localId===localId){editor.showConflict();toast('The account version changed. Your device draft is preserved.',true);}else handleError(error);}
   finally{state.saving=false;$('#saveCloud').disabled=false;}
 }
